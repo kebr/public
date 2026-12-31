@@ -1,0 +1,7100 @@
+diff --git a/src/Hook.cpp b/src/Hook.cpp
+index 18ccfe5..ffdcc30 100644
+--- a/src/Hook.cpp
++++ b/src/Hook.cpp
+@@ -22,6 +22,7 @@
+ #include "modules/Patches.h"
+ #include "modules/Frontend.h"
+ #include "modules/Draw.h"
++#include "modules/Coop.h"
+ #include "modules/Debug.h"
+ #include "modules/Materials.h"
+ #include "modules/ScriptDebug.h"
+@@ -144,6 +145,9 @@ void Hook::RegisterModules()
+ #ifndef TR8
+ 	RegisterModule<LevelModule>();
+ 	RegisterModule<Debug>();
++#ifdef TRAE
++	RegisterModule<Coop>();
++#endif
+ #else
+ 	RegisterModule<ScriptLog>();
+ 	RegisterModule<Materials>();
+diff --git a/src/Options.h b/src/Options.h
+index 5ea22b8..1bc280a 100644
+--- a/src/Options.h
++++ b/src/Options.h
+@@ -6,6 +6,48 @@
+ #include "modules/Module.h"
+ #include "Hook.h"
+ 
++class BaseOption
++{
++protected:
++	const char* m_name;
++
++public:
++	BaseOption(const char* name);
++
++	// Gets the name
++	const char* GetName()
++	{
++		return m_name;
++	}
++
++	// Methods to be implemented by Option<T>
++	virtual void LoadValue() noexcept = 0;
++	virtual void SaveValue() const noexcept = 0;
++	virtual size_t GetType() const noexcept = 0;
++	virtual void* GetValuePtr() noexcept = 0;
++};
++
++class Options : public Module
++{
++private:
++	std::vector<BaseOption*> m_options;
++	bool m_show = false;
++
++	void DrawOptions() noexcept;
++
++	void DrawCheckOption(const char* name, const char* description) const noexcept;
++	void DrawSliderOption(const char* name, const char* description, float min, float max) const noexcept;
++	void DrawComboOption(const char* name, const char* description, std::vector<const char*> items) const noexcept;
++
++public:
++	Options();
++
++	void OnDraw();
++	void SetVisible(bool visible) noexcept;
++	void AddOption(BaseOption* option);
++	BaseOption* FindOption(const char* name) const noexcept;
++};
++
+ template <typename T>
+ class Option : public BaseOption
+ {
+@@ -25,7 +67,7 @@ public:
+ 		if (RegOpenKeyA(HKEY_CURRENT_USER, "SOFTWARE\\TRAE-Menu-Hook", &hKey) == ERROR_SUCCESS)
+ 		{
+ 			auto size = sizeof(T);
+-			RegQueryValueExA(hKey, m_name, NULL, NULL, (LPBYTE)&m_value, (LPDWORD)&size);
++			RegQueryValueExA(hKey, this->m_name, NULL, NULL, (LPBYTE)&m_value, (LPDWORD)&size);
+ 
+ 			RegCloseKey(hKey);
+ 		}
+@@ -37,7 +79,7 @@ public:
+ 		HKEY hKey;
+ 		if (RegCreateKeyA(HKEY_CURRENT_USER, "SOFTWARE\\TRAE-Menu-Hook", &hKey) == ERROR_SUCCESS)
+ 		{
+-			RegSetValueExA(hKey, m_name, NULL, REG_BINARY, (LPBYTE)&m_value, sizeof(T));
++			RegSetValueExA(hKey, this->m_name, NULL, REG_BINARY, (LPBYTE)&m_value, sizeof(T));
+ 			RegCloseKey(hKey);
+ 		}
+ 	}
+@@ -61,44 +103,3 @@ public:
+ 	}
+ };
+ 
+-class BaseOption
+-{
+-protected:
+-	const char* m_name;
+-
+-public:
+-	BaseOption(const char* name);
+-
+-	// Gets the name
+-	const char* GetName()
+-	{
+-		return m_name;
+-	}
+-
+-	// Methods to be implemented by Option<T>
+-	virtual void LoadValue() noexcept = 0;
+-	virtual void SaveValue() const noexcept = 0;
+-	virtual size_t GetType() const noexcept = 0;
+-	virtual void* GetValuePtr() noexcept = 0;
+-};
+-
+-class Options : public Module
+-{
+-private:
+-	std::vector<BaseOption*> m_options;
+-	bool m_show = false;
+-
+-	void DrawOptions() noexcept;
+-
+-	void DrawCheckOption(const char* name, const char* description) const noexcept;
+-	void DrawSliderOption(const char* name, const char* description, float min, float max) const noexcept;
+-	void DrawComboOption(const char* name, const char* description, std::vector<const char*> items) const noexcept;
+-
+-public:
+-	Options();
+-
+-	void OnDraw();
+-	void SetVisible(bool visible) noexcept;
+-	void AddOption(BaseOption* option);
+-	BaseOption* FindOption(const char* name) const noexcept;
+-};
+\ No newline at end of file
+diff --git a/src/cdc/math/Vector.cpp b/src/cdc/math/Vector.cpp
+index 229ecf8..4cbca91 100644
+--- a/src/cdc/math/Vector.cpp
++++ b/src/cdc/math/Vector.cpp
+@@ -38,5 +38,5 @@ float cdc::Vector::operator -(cdc::Vector* b)
+ 	auto diff = _mm_sub_ps(vec128, b->vec128);
+ 	auto sqr = _mm_mul_ps(diff, diff);
+ 
+-	return sqrtf(sqr.m128_f32[0] + sqr.m128_f32[1] + sqr.m128_f32[2]);
++	return sqrtf(((float*)&sqr)[0] + ((float*)&sqr)[1] + ((float*)&sqr)[2]);
+ }
+\ No newline at end of file
+diff --git a/src/cdc/render/PCInternalResource.cpp b/src/cdc/render/PCInternalResource.cpp
+index 4c5f559..acdc822 100644
+--- a/src/cdc/render/PCInternalResource.cpp
++++ b/src/cdc/render/PCInternalResource.cpp
+@@ -6,10 +6,6 @@ cdc::PCInternalResource::PCInternalResource() : m_pPrev(nullptr), m_pNext(nullpt
+ 	PCDeviceManager::GetInstance()->AddDeviceResource(this);
+ }
+ 
+-cdc::PCInternalResource::~PCInternalResource()
+-{
+-}
+-
+ #if TR8
+ bool cdc::PCInternalResource::OnPostResetDevice()
+ {
+diff --git a/src/cdc/render/PCInternalResource.h b/src/cdc/render/PCInternalResource.h
+index 21a472a..9b2923a 100644
+--- a/src/cdc/render/PCInternalResource.h
++++ b/src/cdc/render/PCInternalResource.h
+@@ -1,5 +1,7 @@
+ #pragma once
+ 
++#include "util/Abi.h"
++
+ namespace cdc
+ {
+ 	class PCInternalResource
+@@ -14,7 +16,7 @@ namespace cdc
+ 	public:
+ 		PCInternalResource();
+ 
+-		virtual ~PCInternalResource();
++		CDC_VIRTUAL_DTOR(PCInternalResource)
+ 		virtual bool OnCreateDevice() = 0;
+ 		virtual void OnDestroyDevice() = 0;
+ 
+diff --git a/src/cdc/render/PCVertexPool.h b/src/cdc/render/PCVertexPool.h
+index 1f81849..480c01c 100644
+--- a/src/cdc/render/PCVertexPool.h
++++ b/src/cdc/render/PCVertexPool.h
+@@ -1,5 +1,7 @@
+ #pragma once
+ 
++#include "util/Abi.h"
++
+ #include <d3d9.h>
+ 
+ #include "TransientHeapAllocator.h"
+@@ -17,7 +19,7 @@ namespace cdc
+ 	class PCVertexBuffer
+ 	{
+ 	public:
+-		virtual ~PCVertexBuffer() = 0;
++		CDC_VIRTUAL_DTOR(PCVertexBuffer)
+ 
+ 		virtual unsigned int GetBaseVertexIndex() = 0;
+ 		virtual IDirect3DVertexBuffer9* GetD3DVertexBuffer() = 0;
+diff --git a/src/cdc/sys/Allocator.h b/src/cdc/sys/Allocator.h
+index 0ae3312..11b3ea1 100644
+--- a/src/cdc/sys/Allocator.h
++++ b/src/cdc/sys/Allocator.h
+@@ -1,5 +1,7 @@
+ #pragma once
+ 
++#include "util/Abi.h"
++
+ #include "Heap.h"
+ 
+ namespace cdc
+@@ -22,7 +24,7 @@ namespace cdc
+ 			int m_poolDebug;
+ 		};
+ 
+-		virtual ~Allocator() = 0;
++		CDC_VIRTUAL_DTOR(Allocator)
+ 		virtual int GetType() = 0;
+ 
+ 		virtual unsigned int GetAlignment() = 0;
+diff --git a/src/coop/Blocker.h b/src/coop/Blocker.h
+new file mode 100644
+index 0000000..e95f5e5
+--- /dev/null
++++ b/src/coop/Blocker.h
+@@ -0,0 +1,41 @@
++#pragma once
++
++#include <cmath>
++
++// Keeps the player from walking into another player. Only movement towards the other one is taken back,
++// so nobody is ever shoved through a wall or off a ledge.
++namespace Blocker
++{
++	inline bool Block(const float* previous, float* current, const float* other, float radius, float height)
++	{
++		if (std::fabs(current[2] - other[2]) >= height)
++		{
++			return false;
++		}
++
++		auto x = current[0] - other[0], y = current[1] - other[1];
++		auto px = previous[0] - other[0], py = previous[1] - other[1];
++		auto distance = std::sqrt(x * x + y * y);
++		auto before = std::sqrt(px * px + py * py);
++
++		if (distance >= radius || distance >= before - 0.01f)
++		{
++			return false;
++		}
++
++		// Slide round: keep the direction, but no closer than before or than touching
++		auto target = before < radius ? before : radius;
++
++		if (distance < 0.001f)
++		{
++			current[0] = previous[0];
++			current[1] = previous[1];
++			return true;
++		}
++
++		current[0] = other[0] + x / distance * target;
++		current[1] = other[1] + y / distance * target;
++
++		return true;
++	}
++}
+diff --git a/src/coop/Characters.cpp b/src/coop/Characters.cpp
+new file mode 100644
+index 0000000..9c53961
+--- /dev/null
++++ b/src/coop/Characters.cpp
+@@ -0,0 +1,167 @@
++#include <MinHook.h>
++#include <cstdint>
++#include <cstring>
++
++#include "Characters.h"
++#include "game/Game.h"
++#include "level/Stream.h"
++#include "util/Hooking.h"
++
++#ifdef TRAE
++
++struct Character
++{
++	const char* object;
++	const char* label;
++};
++
++// Same order as the behaviour table at 0x666A50
++static const Character s_characters[Characters::PlayerCount] =
++{
++	{ "lara", "Lara" },
++	{ "lara_dgang", "Doppelganger" },
++	{ "lara_gold", "Golden Lara" },
++	{ "lara_catsuit", "Lara, catsuit" },
++	{ "lara_wetsuit", "Lara, wetsuit" },
++	{ "lara_legend", "Lara, Legend" },
++	{ "lara_aod", "Lara, Angel of Darkness" },
++	{ "lara_sport", "Lara, sport" },
++	{ "lara_natla", "Natla" },
++	{ "lara_classic", "Lara, classic" }
++};
++
++static constexpr uintptr_t SwitchPlayer = 0x5A39A0;
++static constexpr uintptr_t StorePlayer = 0x5C4050;	// Weapons and ammo to the working save memory, birth reads them from there
++
++static constexpr uintptr_t GetObjectTracker = 0x5DA260;	// (const char* name, int unit)
++
++static constexpr int ObjectLoaded = 2;
++static constexpr size_t HealthOffset = 0x6C0;
++static constexpr size_t CheckpointOffset = 0x6DC;	// Area and ID of the last checkpoint
++static constexpr size_t CheckpointSize = 0x18;
++
++static char*& s_playerData = *(char**)0x86C90C;
++static char*& s_saveHeader = *(char**)0x895404;
++
++static Characters::SwitchCallback s_callback = nullptr;
++static void(*s_SwitchPlayer)() = nullptr;
++
++// Scripts use this as well
++static void HookSwitchPlayer()
++{
++	if (s_callback) s_callback();
++	s_SwitchPlayer();
++}
++
++void Characters::Install(SwitchCallback callback) noexcept
++{
++	s_callback = callback;
++	MH_CreateHook((void*)SwitchPlayer, (void*)HookSwitchPlayer, (void**)&s_SwitchPlayer);
++	MH_EnableHook((void*)SwitchPlayer);
++}
++
++const char* Characters::GetLabel(int character) noexcept
++{
++	if (IsCreature(character))
++	{
++		return Creatures::Get(character - PlayerCount).label;
++	}
++
++	return character >= 0 && character < PlayerCount ? s_characters[character].label : "Unknown";
++}
++
++int Characters::FromObject(Object* object) noexcept
++{
++	return object && object->functionTableID >= 0 && object->functionTableID < PlayerCount ? object->functionTableID : -1;
++}
++
++static const char* GetObjectName(int character) noexcept
++{
++	return Characters::IsCreature(character) ? Creatures::Get(character - Characters::PlayerCount).object : s_characters[character].object;
++}
++
++int Characters::GetObjectId(int character) noexcept
++{
++	// The list of object names is loaded with the first level
++	if (character < 0 || character >= Count || !*(void**)0x842C70)
++	{
++		return 0;
++	}
++
++	return OBTABLE_GetObjectID((char*)GetObjectName(character));
++}
++
++bool Characters::CanPlay(int character) noexcept
++{
++	auto id = GetObjectId(character);
++	auto global = *(char**)0x812C68;
++
++	if (!id || !global)
++	{
++		return false;
++	}
++
++	if (IsCreature(character))
++	{
++		return true;
++	}
++
++	// The game looks up things like the cutscene model by the position in this list
++	auto list = *(int16_t**)(global + 4);
++
++	for (int i = 0; list && i < list[0]; i++)
++	{
++		if (list[i + 1] == id)
++		{
++			return true;
++		}
++	}
++
++	return false;
++}
++
++bool Characters::Switch(int character) noexcept
++{
++	auto player = Game::GetPlayerInstance();
++
++	if (IsCreature(character) || !CanPlay(character) || !player || !player->extraData || !s_playerData || !s_saveHeader)
++	{
++		return false;
++	}
++
++	char checkpoint[CheckpointSize];
++	memcpy(checkpoint, s_playerData + CheckpointOffset, sizeof(checkpoint));
++	auto health = *(float*)(s_playerData + HealthOffset);
++
++	Hooking::Call(StorePlayer);
++	Game::GetGameTracker()->altPlayerObjectID = GetObjectId(character);
++	Game::SwitchPlayerCharacter();
++
++	player = Game::GetPlayerInstance();
++
++	if (!player || !player->extraData || !s_playerData)
++	{
++		return false;
++	}
++
++	memcpy(s_playerData + CheckpointOffset, checkpoint, sizeof(checkpoint));
++	*(float*)(s_playerData + HealthOffset) = health;
++
++	return FromObject(player->object) == character;
++}
++
++Object* Characters::Load(int character) noexcept
++{
++	if (!GetObjectId(character))
++	{
++		return nullptr;
++	}
++
++	// Finds it when it is there already. The game frees it again once no instance uses it.
++	auto tracker = Hooking::CallReturn<ObjectTracker*>(GetObjectTracker, GetObjectName(character), -1);
++
++	return tracker && tracker->objectStatus == ObjectLoaded && tracker->object
++		&& (IsCreature(character) || FromObject(tracker->object) == character) ? tracker->object : nullptr;
++}
++
++#endif
+diff --git a/src/coop/Characters.h b/src/coop/Characters.h
+new file mode 100644
+index 0000000..5877da9
+--- /dev/null
++++ b/src/coop/Characters.h
+@@ -0,0 +1,35 @@
++#pragma once
++
++#include "Creatures.h"
++#include "instance/Instance.h"
++
++// The playable characters. The game has ten objects which run the player code, all with Lara's animations.
++// They are numbered like the game's own behaviour table, which is the same on every machine. Creatures come after them.
++class Characters
++{
++public:
++	static constexpr int PlayerCount = 10;
++	static constexpr int Count = PlayerCount + Creatures::Count;
++
++	// Called before the game replaces the player's object, which frees the old one
++	using SwitchCallback = void(*)();
++	static void Install(SwitchCallback callback) noexcept;
++
++	static const char* GetLabel(int character) noexcept;
++
++	// Those only hide the player behind them, see Creatures
++	static bool IsCreature(int character) noexcept { return character >= PlayerCount && character < Count; }
++
++	// Number of an object, or -1 when it isn't a playable character
++	static int FromObject(Object* object) noexcept;
++
++	// Whether this game can play as it. For creatures whether it knows them.
++	static bool CanPlay(int character) noexcept;
++	static int GetObjectId(int character) noexcept;
++
++	// Replaces the player where it stands, not for creatures. Keeps weapons, health and checkpoint. Takes up to a second.
++	static bool Switch(int character) noexcept;
++
++	// The object for a puppet. Starts loading it when needed, null as long as that takes.
++	static Object* Load(int character) noexcept;
++};
+diff --git a/src/coop/Creatures.cpp b/src/coop/Creatures.cpp
+new file mode 100644
+index 0000000..d21d3a1
+--- /dev/null
++++ b/src/coop/Creatures.cpp
+@@ -0,0 +1,181 @@
++#include <cmath>
++#include <cstdint>
++#include <cstring>
++
++#include "Creatures.h"
++#include "instance/Instances.h"
++#include "level/Stream.h"
++
++#ifdef TRAE
++
++// Animation numbers come from the enemies' own tables in the game files, speeds from the animations
++static const Creatures::Info s_creatures[Creatures::Count] =
++{
++	{ "bat", "Bat", 1, { { 1, 1000.f }, { 1, 1000.f } }, 8, 200.f },
++	{ "bear", "Bear", 0, { { 1, 184.f }, { 2, 1690.f } }, 10, 0.f },
++	{ "wolf_black", "Wolf", 40, { { 9, 497.f }, { 23, 1923.f } }, 32, 0.f },
++	{ "lion", "Lion", 0, { { 61, 362.f }, { 46, 3072.f } }, 6, 0.f },
++	{ "panther", "Panther", 0, { { 1, 362.f }, { 2, 3072.f } }, 51, 0.f },
++	{ "crocodile", "Crocodile", 20, { { 7, 1617.f }, { 7, 1617.f } }, 4, 0.f },
++	{ "rat", "Rat", 1, { { 15, 1060.f }, { 15, 1060.f } }, 5, 0.f },
++	{ "gorilla", "Gorilla", 0, { { 43, 256.f }, { 32, 2018.f } }, 9, 0.f },
++	{ "raptor", "Raptor", 0, { { 2, 616.f }, { 1, 1689.f } }, 4, 0.f },
++	{ "trex", "T-rex", 5, { { 1, 1011.f }, { 28, 2337.f } }, 10, 0.f },
++	{ "cat_mummy", "Cat mummy", 13, { { 45, 471.f }, { 30, 1737.f } }, 16, 0.f },
++	{ "cat_mummy_flesh", "Cat mutant", 1, { { 5, 471.f }, { 2, 1737.f } }, 44, 0.f },
++	{ "bat_flesh_creature", "Winged mutant", 5, { { 6, 790.f }, { 7, 1552.f } }, 29, 0.f },
++	{ "mummy_centaur", "Centaur", 24, { { 32, 2631.f }, { 32, 2631.f } }, 8, 0.f },
++	{ "mummy_centaur_boss", "Centaur boss", 21, { { 22, 1076.f }, { 34, 3947.f } }, 6, 0.f },
++	{ "torso_boss", "Torso boss", 0, { { 18, 744.f }, { 33, 3004.f } }, 4, 0.f },
++	{ "demon_natla", "Winged Natla", 34, { { 10, 1600.f }, { 10, 1600.f } }, 9, 0.f }
++};
++
++// The struct in the hook has only the first fields. The lists of the object's file come right after these.
++static constexpr size_t ObjectSize = 0x80;
++
++static_assert(offsetof(Object, oflags) == 0x0);
++static_assert(offsetof(Object, oflags2) == 0x4);
++static_assert(offsetof(Object, numModels) == 0x18);
++static_assert(offsetof(Object, data) == 0x44);
++
++static constexpr int StayLoaded = 0x8000;	// The game never unloads objects with this
++static constexpr uintptr_t Trackers = 0x8AE710;
++static constexpr int TrackerCount = 94;
++static constexpr int TrackerSize = 0x24;
++static constexpr int ObjectLoaded = 2;
++
++// What is left are flags Lara's own object has as well. The others make it an enemy, a target or an obstacle.
++static constexpr int KeepFlags = 0x08000239;
++static constexpr int KeepFlags2 = 0x01000C80;
++
++struct Copy
++{
++	alignas(16) unsigned char object[ObjectSize];
++	Object* original;
++	bool pinned;		// We set StayLoaded, not the game
++};
++
++static Copy s_copies[24];
++
++// Instead of the enemy's settings. The first number says what kind of settings they are, zero is nothing.
++alignas(16) static unsigned char s_noData[0x1000];
++
++const Creatures::Info& Creatures::Get(int creature) noexcept
++{
++	return s_creatures[creature < 0 || creature >= Count ? 0 : creature];
++}
++
++int Creatures::GetMove(int creature, float speed, float& rate) noexcept
++{
++	auto& moves = Get(creature).moves;
++	auto slow = speed / moves[0].speed;
++	auto fast = speed / moves[1].speed;
++
++	// The one that has to be sped up or slowed down the least
++	auto& move = std::fabs(std::log(slow)) <= std::fabs(std::log(fast)) ? moves[0] : moves[1];
++	auto wanted = speed / move.speed;
++
++	// Rather slide a little than move in slow motion
++	rate = wanted < 0.55f ? 0.55f : wanted > 1.8f ? 1.8f : wanted;
++
++	return move.anim;
++}
++
++static bool IsUsed(const Copy& copy) noexcept
++{
++	auto used = false;
++
++	Instances::Iterate([&](Instance* instance)
++	{
++		used |= (void*)instance->object == (void*)copy.object;
++	});
++
++	return used;
++}
++
++// Whether the game still has the object, it may have dropped everything for a new level
++static bool IsLoaded(Object* object) noexcept
++{
++	for (int i = 0; i < TrackerCount; i++)
++	{
++		auto tracker = (ObjectTracker*)(Trackers + i * TrackerSize);
++
++		if (tracker->object == object && tracker->objectStatus == ObjectLoaded)
++		{
++			return true;
++		}
++	}
++
++	return false;
++}
++
++static void Release(Copy& copy) noexcept
++{
++	auto shared = false;
++
++	for (auto& other : s_copies)
++	{
++		if (&other != &copy && other.original == copy.original)
++		{
++			other.pinned |= copy.pinned;
++			shared = true;
++			break;
++		}
++	}
++
++	if (!shared && copy.pinned && IsLoaded(copy.original))
++	{
++		copy.original->oflags &= ~StayLoaded;
++	}
++
++	copy.original = nullptr;
++	copy.pinned = false;
++}
++
++Object* Creatures::Borrow(Object* object) noexcept
++{
++	Update();
++
++	for (auto& copy : s_copies)
++	{
++		if (copy.original)
++		{
++			continue;
++		}
++
++		memcpy(copy.object, object, ObjectSize);
++
++		auto result = (Object*)copy.object;
++		result->oflags &= KeepFlags;
++		result->oflags2 &= KeepFlags2;
++		result->functionTableID = -1;
++		result->data = s_noData;
++
++		// The game looks for instances with the original before unloading it, ours has the copy
++		copy.original = object;
++		copy.pinned = !(object->oflags & StayLoaded);
++		object->oflags |= StayLoaded;
++
++		return result;
++	}
++
++	return nullptr;
++}
++
++bool Creatures::IsBorrowed(Object* object) noexcept
++{
++	return (void*)object >= (void*)s_copies && (void*)object < (void*)(s_copies + 24);
++}
++
++void Creatures::Update() noexcept
++{
++	for (auto& copy : s_copies)
++	{
++		if (copy.original && !IsUsed(copy))
++		{
++			Release(copy);
++		}
++	}
++}
++
++#endif
+diff --git a/src/coop/Creatures.h b/src/coop/Creatures.h
+new file mode 100644
+index 0000000..4922015
+--- /dev/null
++++ b/src/coop/Creatures.h
+@@ -0,0 +1,42 @@
++#pragma once
++
++#include "instance/Instance.h"
++
++// Animals and monsters a player can look like. They have none of Lara's animations and the player code can't run them,
++// so the player stays Lara for the game and is hidden, with one of these in the same place.
++class Creatures
++{
++public:
++	static constexpr int Count = 17;
++
++	struct Clip
++	{
++		int anim;
++		float speed;	// Units per second the animation was made for
++	};
++
++	struct Info
++	{
++		const char* object;
++		const char* label;
++		int idle;
++		Clip moves[2];	// Slow and fast, both looping
++		int attack;		// Plays once, stays roughly in place
++		float height;	// Above the ground
++	};
++
++	static const Info& Get(int creature) noexcept;
++
++	// The slow or fast animation, whichever fits the speed best, and how fast to play it
++	static int GetMove(int creature, float speed, float& rate) noexcept;
++
++	// The game treats every instance of an enemy's object as an enemy, with data ours doesn't have.
++	// This gives a copy of the object which passes for scenery. Null when there are too many.
++	static Object* Borrow(Object* object) noexcept;
++
++	// Whether an object is one of those copies
++	static bool IsBorrowed(Object* object) noexcept;
++
++	// Lets the game unload objects none of our instances use any more
++	static void Update() noexcept;
++};
+diff --git a/src/coop/Enemies.cpp b/src/coop/Enemies.cpp
+new file mode 100644
+index 0000000..5704c57
+--- /dev/null
++++ b/src/coop/Enemies.cpp
+@@ -0,0 +1,714 @@
++#include <MinHook.h>
++#include <cmath>
++#include <cstdarg>
++#include <cstdio>
++#include <cstring>
++#include <vector>
++
++#include "Enemies.h"
++#include "Events.h"
++#include "Puppet.h"
++#include "game/Game.h"
++#include "instance/Enemy.h"
++#include "instance/Instances.h"
++#include "level/Level.h"
++#include "level/Stream.h"
++#include "util/Hooking.h"
++
++#ifdef TRAE
++
++static constexpr int EnemyFamily = 0xDAF0;
++
++// Objects placed in a level have an ID below this, the same on every machine. Above it the game hands them out as it goes.
++static constexpr int FirstDynamicId = 0x4000;
++
++static constexpr uintptr_t EnemyProcess_ = 0x496BF0;
++static constexpr uintptr_t EnemyCollide_ = 0x497040;
++static constexpr uintptr_t EnemyExtraCollide_ = 0x497460;
++static constexpr uintptr_t EnemyDamage_ = 0x4CBF80;
++static constexpr uintptr_t EnemyKill_ = 0x4CBE40;
++static constexpr uintptr_t EnemyEnable = 0x4B62E0;
++static constexpr uintptr_t GenericProcess = 0x455D90;
++static constexpr uintptr_t SetPosition = 0x5D9BA0;
++static constexpr uintptr_t SetUnit = 0x458C90;
++static constexpr uintptr_t IntroduceInstance = 0x45B720;
++
++static constexpr unsigned int IntroStride = 0x70;
++static constexpr unsigned int IntroId = 0x54;
++static constexpr unsigned int IntroFlags = 0x5C;
++
++static_assert(offsetof(EnemyData, m_health) == 0x14A0);
++
++static Enemies* s_enemies = nullptr;
++static void(*s_Process)(Instance*, GameTracker*) = nullptr;
++static void(*s_Collide)(Instance*, GameTracker*) = nullptr;
++static void(*s_ExtraCollide)(Instance*, GameTracker*) = nullptr;
++static void(*s_Damage)(Instance*, const float*, float, int) = nullptr;
++static void(*s_Kill)(Instance*, const float*, int) = nullptr;
++
++template<typename T>
++static inline T& Field(void* object, unsigned int offset) noexcept
++{
++	return *(T*)((char*)object + offset);
++}
++
++static bool IsEnemy(Instance* instance) noexcept
++{
++	return instance->data && instance->extraData && ((ObjectData*)instance->data)->family == EnemyFamily &&
++		!(Field<unsigned int>(instance, 0xA4) & 0x20020);
++}
++
++static bool HasSharedId(Instance* instance) noexcept
++{
++	return instance->introUniqueID > 0 && instance->introUniqueID < FirstDynamicId;
++}
++
++static float& Health(Instance* instance) noexcept
++{
++	return ((EnemyData*)instance->extraData)->m_health.m_hitPoints;
++}
++
++// Scripts keep enemies switched off until the player gets somewhere
++static bool IsEnabled(Instance* instance) noexcept
++{
++	return !(Field<unsigned int>(instance, 0xA8) & 0x20000000);
++}
++
++static float Distance(const float* a, const float* b) noexcept
++{
++	auto x = a[0] - b[0], y = a[1] - b[1], z = a[2] - b[2];
++	return std::sqrt(x * x + y * y + z * z);
++}
++
++static Instance* Find(int id) noexcept
++{
++	Instance* result = nullptr;
++
++	Instances::Iterate([&](Instance* instance)
++	{
++		if (instance->introUniqueID == id && IsEnemy(instance)) result = instance;
++	});
++
++	return result;
++}
++
++static void HookProcess(Instance* instance, GameTracker* gameTracker)
++{
++	if (s_enemies && s_enemies->IsRemote(instance))
++	{
++		// Only plays the animation
++		Hooking::Call(GenericProcess, instance, gameTracker);
++		return;
++	}
++
++	s_Process(instance, gameTracker);
++}
++
++// These find out what the enemy touches, and hurt the player. Only the owner decides that.
++static void HookCollide(Instance* instance, GameTracker* gameTracker)
++{
++	if (!s_enemies || !s_enemies->IsRemote(instance))
++	{
++		s_Collide(instance, gameTracker);
++	}
++}
++
++static void HookExtraCollide(Instance* instance, GameTracker* gameTracker)
++{
++	if (!s_enemies || !s_enemies->IsRemote(instance))
++	{
++		s_ExtraCollide(instance, gameTracker);
++	}
++}
++
++static void HookDamage(Instance* instance, const float* direction, float amount, int type)
++{
++	if (s_enemies && s_enemies->SendDamage(instance, direction, amount, type))
++	{
++		return;
++	}
++
++	s_Damage(instance, direction, amount, type);
++}
++
++static void HookKill(Instance* instance, const float* direction, int flag)
++{
++	if (s_enemies) s_enemies->BeforeKill(instance);
++
++	s_Kill(instance, direction, flag);
++
++	if (s_enemies) s_enemies->AfterKill(instance);
++}
++
++Enemies::Enemies(Net& net, LogFunction log) : m_net(net), m_log(log)
++{
++}
++
++void Enemies::Log(const char* fmt, ...) noexcept
++{
++	char text[256];
++	va_list args;
++	va_start(args, fmt);
++	vsnprintf(text, sizeof(text), fmt, args);
++	va_end(args);
++	m_log(text);
++}
++
++void Enemies::Install() noexcept
++{
++	s_enemies = this;
++
++	MH_CreateHook((void*)EnemyProcess_, (void*)HookProcess, (void**)&s_Process);
++	MH_CreateHook((void*)EnemyCollide_, (void*)HookCollide, (void**)&s_Collide);
++	MH_CreateHook((void*)EnemyExtraCollide_, (void*)HookExtraCollide, (void**)&s_ExtraCollide);
++	MH_CreateHook((void*)EnemyDamage_, (void*)HookDamage, (void**)&s_Damage);
++	MH_CreateHook((void*)EnemyKill_, (void*)HookKill, (void**)&s_Kill);
++
++	for (auto address : { EnemyProcess_, EnemyCollide_, EnemyExtraCollide_, EnemyDamage_, EnemyKill_ })
++	{
++		MH_EnableHook((void*)address);
++	}
++}
++
++bool Enemies::IsRemote(Instance* instance) noexcept
++{
++	if (!HasSharedId(instance))
++	{
++		return false;
++	}
++
++	auto record = m_records.find(instance->introUniqueID);
++	return record != m_records.end() && record->second.remote;
++}
++
++bool Enemies::SendDamage(Instance* instance, const float* direction, float amount, int type) noexcept
++{
++	if (!IsRemote(instance))
++	{
++		return false;
++	}
++
++	EnemyDamageEvent event = {};
++	event.id = instance->introUniqueID;
++	event.amount = amount;
++	event.type = type;
++	if (direction) memcpy(event.direction, direction, sizeof(event.direction));
++
++	m_net.SendEvent(m_records[event.id].owner, EVENT_ENEMY_DAMAGE, &event, sizeof(event));
++
++	return true;
++}
++
++void Enemies::BeforeKill(Instance* instance) noexcept
++{
++	// It has to die by itself, so switch the brain on
++	if (HasSharedId(instance))
++	{
++		auto record = m_records.find(instance->introUniqueID);
++		if (record != m_records.end()) record->second.remote = false;
++	}
++}
++
++void Enemies::AfterKill(Instance* instance) noexcept
++{
++	auto status = m_net.GetStatus();
++
++	if (!HasSharedId(instance) || (status != Net::Status::Hosting && status != Net::Status::Joined))
++	{
++		return;
++	}
++
++	auto& record = m_records[instance->introUniqueID];
++
++	if (record.dead)
++	{
++		return;
++	}
++
++	record.dead = true;
++	record.rekill = false;
++	record.samples.clear();
++
++	if (!m_applying)
++	{
++		EnemyKillEvent event = { instance->introUniqueID };
++		m_net.SendEvent(Net::Everybody, EVENT_ENEMY_KILL, &event, sizeof(event));
++		Log("enemy %d died here", event.id);
++	}
++}
++
++void Enemies::Kill(Instance* instance) noexcept
++{
++	cdc::Vector3 direction = {};
++
++	m_applying = true;
++	HookKill(instance, &direction.x, 0);
++	m_applying = false;
++}
++
++void Enemies::OnUpdate(const EnemyUpdate& update) noexcept
++{
++	if (!s_enemies) return;	// Switched off
++
++	auto now = Net::Now();
++	auto me = m_net.GetLocalId();
++
++	for (auto& state : update.enemies)
++	{
++		if (state.id >= FirstDynamicId)
++		{
++			continue;
++		}
++
++		auto& record = m_records[state.id];
++
++		if (record.dead)
++		{
++			continue;
++		}
++
++		// Two players running the same enemy: the latest claim wins, then the lowest player number
++		auto newer = (int16_t)(state.claim - record.claim);
++
++		if (record.owner != update.owner)
++		{
++			auto active = record.owner == me || (record.owner >= 0 && now - record.heard < Timeout);
++
++			if (active && (newer < 0 || (newer == 0 && record.owner < update.owner)))
++			{
++				continue;
++			}
++
++			record.owner = update.owner;
++			record.since = now;
++			record.samples.clear();
++			Log("enemy %d is run by player %d", state.id, update.owner);
++		}
++
++		record.claim = state.claim;
++
++		// Late or repeated
++		if (!record.samples.empty() && (int32_t)(update.time - record.samples.back().time) <= 0)
++		{
++			continue;
++		}
++
++		record.heard = now;
++		record.samples.push_back({ update.time, state });
++
++		while (record.samples.size() > 12)
++		{
++			record.samples.pop_front();
++		}
++	}
++}
++
++void Enemies::OnDamage(const NetEvent& event) noexcept
++{
++	if (!s_enemies) return;	// Switched off
++
++	EnemyDamageEvent damage;
++
++	if (event.data.size() != sizeof(damage))
++	{
++		return;
++	}
++
++	memcpy(&damage, event.data.data(), sizeof(damage));
++
++	if (!std::isfinite(damage.amount) || damage.amount < 0.f || damage.amount > 100000.f || damage.id <= 0 || damage.id >= FirstDynamicId)
++	{
++		return;
++	}
++
++	cdc::Vector3 direction = {};
++
++	for (int i = 0; i < 3; i++)
++	{
++		if (!std::isfinite(damage.direction[i])) return;
++		(&direction.x)[i] = damage.direction[i];
++	}
++
++	auto& record = m_records[damage.id];
++
++	if (record.dead)
++	{
++		return;
++	}
++
++	// Somebody else took it over in the meantime
++	if (record.remote)
++	{
++		if (damage.hops++ < 2)
++		{
++			m_net.SendEvent(record.owner, EVENT_ENEMY_DAMAGE, &damage, sizeof(damage));
++		}
++
++		return;
++	}
++
++	auto instance = Find(damage.id);
++
++	if (instance && Health(instance) > 0.f)
++	{
++		s_Damage(instance, &direction.x, damage.amount, damage.type);
++		Log("enemy %d hit by player %d for %.1f, %.1f left", damage.id, event.from, damage.amount, Health(instance));
++	}
++}
++
++void Enemies::OnKill(const NetEvent& event) noexcept
++{
++	if (!s_enemies) return;	// Switched off
++
++	EnemyKillEvent kill;
++
++	if (event.data.size() != sizeof(kill))
++	{
++		return;
++	}
++
++	memcpy(&kill, event.data.data(), sizeof(kill));
++
++	if (kill.id <= 0 || kill.id >= FirstDynamicId || m_records[kill.id].dead)
++	{
++		return;
++	}
++
++	Log("enemy %d died at player %d", kill.id, event.from);
++
++	auto instance = Find(kill.id);
++
++	if (instance && Health(instance) > 0.f)
++	{
++		if (!IsEnabled(instance)) Hooking::Call(EnemyEnable, instance);
++		Kill(instance);
++	}
++
++	auto& record = m_records[kill.id];
++	record.dead = true;
++	record.remote = false;
++	record.rekill = !instance;
++	record.samples.clear();
++}
++
++void Enemies::OnDead(const NetEvent& event) noexcept
++{
++	if (!s_enemies) return;	// Switched off
++
++	for (size_t i = 0; i + 4 <= event.data.size(); i += 4)
++	{
++		int32_t id;
++		memcpy(&id, event.data.data() + i, 4);
++
++		if (id > 0 && id < FirstDynamicId)
++		{
++			auto& record = m_records[id];
++			record.dead = true;
++			record.remote = false;
++			record.rekill = true;
++		}
++	}
++}
++
++void Enemies::SendDead(int target) noexcept
++{
++	std::vector<int32_t> ids;
++
++	for (auto& record : m_records)
++	{
++		if (record.second.dead) ids.push_back(record.first);
++	}
++
++	if (!ids.empty())
++	{
++		m_net.SendEvent(target, EVENT_ENEMY_DEAD, ids.data(), ids.size() * sizeof(int32_t));
++	}
++}
++
++void Enemies::Reloaded(bool everybody) noexcept
++{
++	m_reloadedAt = Net::Now();
++
++	if (everybody)
++	{
++		m_records.clear();
++		return;
++	}
++
++	auto me = m_net.GetLocalId();
++
++	for (auto& record : m_records)
++	{
++		record.second.remote = false;
++		record.second.rekill = record.second.dead;
++
++		// Whoever still sees it takes it over
++		if (record.second.owner == me) record.second.owner = -1;
++	}
++}
++
++void Enemies::Release() noexcept
++{
++	m_records.clear();
++	m_owned = m_remote = 0;
++}
++
++bool Enemies::GetSmoothed(const Record& record, EnemyState& state) const noexcept
++{
++	if (record.samples.empty())
++	{
++		return false;
++	}
++
++	auto time = Net::Now() - Delay;
++	state = record.samples.front().state;
++
++	for (auto i = record.samples.size(); i-- > 0;)
++	{
++		auto& a = record.samples[i];
++
++		if ((int32_t)(time - a.time) < 0)
++		{
++			continue;
++		}
++
++		state = a.state;
++
++		if (i + 1 < record.samples.size())
++		{
++			auto& b = record.samples[i + 1];
++			auto t = (float)(time - a.time) / (b.time - a.time);
++
++			if (Distance(a.state.position, b.state.position) < 1000.f)
++			{
++				for (int axis = 0; axis < 3; axis++)
++				{
++					state.position[axis] += (b.state.position[axis] - a.state.position[axis]) * t;
++					state.rotation[axis] += std::remainder(b.state.rotation[axis] - a.state.rotation[axis], 6.2831853f) * t;
++				}
++			}
++		}
++
++		break;
++	}
++
++	return true;
++}
++
++void Enemies::Apply(Instance* instance, Record& record) noexcept
++{
++	EnemyState state;
++
++	if (!GetSmoothed(record, state))
++	{
++		return;
++	}
++
++	record.remote = true;
++
++	// A level section which isn't loaded here, wait for it to come closer
++	if (!Puppet::IsUnitLoaded(state.unit))
++	{
++		return;
++	}
++
++	if (!IsEnabled(instance))
++	{
++		Log("enemy %d switched on by player %d", state.id, record.owner);
++		Hooking::Call(EnemyEnable, instance);
++	}
++
++	if (Field<short>(instance, 0xB2) != state.unit)
++	{
++		Hooking::Call(SetUnit, instance, (int)state.unit);
++	}
++
++	if (Distance(&instance->position.x, state.position) > 0.5f)
++	{
++		cdc::Vector3 position;
++		position.x = state.position[0]; position.y = state.position[1]; position.z = state.position[2]; position.w = 1.f;
++
++		// Takes the body used for collision along
++		Hooking::Call(SetPosition, instance, &position);
++	}
++
++	instance->rotation.x = state.rotation[0];
++	instance->rotation.y = state.rotation[1];
++	instance->rotation.z = state.rotation[2];
++	Field<unsigned int>(instance, 0xDC) = state.drawGroups;
++
++	// Death only comes with its own message
++	Health(instance) = state.health > 1.f ? state.health : 1.f;
++
++	Puppet::ApplyAnimation(instance, state.anim, state.animTime, state.looping != 0, false);
++}
++
++// The enemy isn't there yet on this machine, for example because a script brings it in
++void Enemies::Spawn(int id, Record& record) noexcept
++{
++	auto units = (StreamUnit*)0x8AE378;
++
++	for (int i = 0; i < 10; i++)
++	{
++		if (units[i].used != 2 || !units[i].level || !units[i].level->terrain)
++		{
++			continue;
++		}
++
++		auto terrain = units[i].level->terrain;
++
++		for (int j = 0; j < terrain->numIntros; j++)
++		{
++			auto intro = (char*)terrain->introList + j * IntroStride;
++
++			if (Field<int>(intro, IntroId) != id)
++			{
++				continue;
++			}
++
++			// Already dealt with here
++			if (Field<unsigned int>(intro, IntroFlags) & 0x200000)
++			{
++				return;
++			}
++
++			Log("enemy %d brought in for player %d", id, record.owner);
++			Hooking::Call(IntroduceInstance, intro, units[i].StreamUnitID, 0);
++			return;
++		}
++	}
++}
++
++void Enemies::Update(bool canRun) noexcept
++{
++	auto now = Net::Now();
++	auto me = m_net.GetLocalId();
++	auto player = Game::GetPlayerInstance();
++	std::vector<Instance*> enemies;
++	std::vector<EnemyState> states;
++	std::set<int> present;
++
++	if (!player || me < 0)
++	{
++		return;
++	}
++
++	Instances::Iterate([&](Instance* instance)
++	{
++		if (IsEnemy(instance)) enemies.push_back(instance);
++	});
++
++	m_owned = m_remote = 0;
++
++	for (auto instance : enemies)
++	{
++		auto id = instance->introUniqueID;
++
++		if (!HasSharedId(instance))
++		{
++			if (m_unplaced.insert(id).second)
++			{
++				Log("enemy %d (%s) has no shared ID, not synced", id, instance->object && instance->object->name ? instance->object->name : "?");
++			}
++
++			continue;
++		}
++
++		present.insert(id);
++		auto& record = m_records[id];
++		auto health = Health(instance);
++
++		if (record.dead)
++		{
++			record.remote = false;
++
++			if (health > 0.f && record.rekill && now - m_reloadedAt > 2000)
++			{
++				record.rekill = false;
++				Log("enemy %d was already dead", id);
++				Kill(instance);
++			}
++
++			continue;
++		}
++
++		if (health <= 0.f)
++		{
++			record.remote = false;
++			continue;
++		}
++
++		if (record.owner >= 0 && record.owner != me && now - record.heard < Timeout)
++		{
++			PlayerState owner;
++			auto closer = canRun && IsEnabled(instance) && now - record.since > 2000 && m_net.GetLatest(record.owner, owner) &&
++				Distance(&player->position.x, &instance->position.x) < Distance(owner.position, &instance->position.x) * 0.6f;
++
++			if (!closer)
++			{
++				Apply(instance, record);
++				m_remote++;
++				continue;
++			}
++		}
++
++		if (record.owner != me)
++		{
++			if (record.owner != -1)
++			{
++				record.claim++;
++				Log("enemy %d taken over from player %d", id, record.owner);
++			}
++
++			record.owner = me;
++			record.since = now;
++			record.samples.clear();
++		}
++
++		record.remote = false;
++
++		auto section = Puppet::GetSection(instance);
++
++		if (!IsEnabled(instance) || !section || !section->mKeylist)
++		{
++			continue;
++		}
++
++		m_owned++;
++
++		EnemyState state;
++		state.id = id;
++		state.claim = record.claim;
++		state.unit = Field<short>(instance, 0xB2);
++		memcpy(state.position, &instance->position.x, sizeof(state.position));
++		memcpy(state.rotation, &instance->rotation.x, sizeof(state.rotation));
++		state.anim = (int16_t)G2EmulationInstanceQueryAnimation(instance, 0);
++		state.animTime = section->mElapsedTime;
++		state.looping = (section->mFlags & G2ANIM_SECTIONFLAG_LOOPING) != 0;
++		state.drawGroups = Field<unsigned int>(instance, 0xDC);
++		state.health = health;
++		states.push_back(state);
++	}
++
++	if (now - m_lastSend >= SendInterval && !states.empty())
++	{
++		m_lastSend = now;
++		m_net.SendEnemies(states.data(), (int)states.size());
++	}
++
++	for (auto& entry : m_records)
++	{
++		auto& record = entry.second;
++
++		if (record.dead || present.count(entry.first) || record.owner < 0 || record.owner == me || now - record.heard >= Timeout ||
++			(int32_t)(now - record.retry) < 0)
++		{
++			continue;
++		}
++
++		record.retry = now + 2000;
++		Spawn(entry.first, record);
++	}
++}
++
++#endif
+diff --git a/src/coop/Enemies.h b/src/coop/Enemies.h
+new file mode 100644
+index 0000000..c754aa2
+--- /dev/null
++++ b/src/coop/Enemies.h
+@@ -0,0 +1,88 @@
++#pragma once
++
++#include <deque>
++#include <functional>
++#include <map>
++#include <set>
++#include <string>
++
++#include "Net.h"
++
++struct Instance;
++
++// Every enemy is run by one player at a time, usually the closest one, so it chases and hits that player.
++// On all other machines its brain is switched off and it follows what the owner sends.
++class Enemies
++{
++public:
++	static constexpr uint32_t Delay = 120;
++	static constexpr uint32_t Timeout = 1500;
++	static constexpr uint32_t SendInterval = 50;
++
++	using LogFunction = std::function<void(const std::string&)>;
++
++private:
++	struct Sample
++	{
++		uint32_t time;
++		EnemyState state;
++	};
++
++	struct Record
++	{
++		int owner = -1;
++		uint16_t claim = 0;
++		uint32_t heard = 0;		// Last word from the owner
++		uint32_t since = 0;		// Last change of owner
++		uint32_t retry = 0;
++		bool remote = false;	// Brain switched off here
++		bool dead = false;
++		bool rekill = false;	// Died, but a reload brought it back here
++		std::deque<Sample> samples;
++	};
++
++	Net& m_net;
++	LogFunction m_log;
++	std::map<int, Record> m_records;
++	uint32_t m_lastSend = 0;
++	uint32_t m_reloadedAt = 0;
++	bool m_applying = false;
++	std::set<int> m_unplaced;
++	int m_owned = 0;
++	int m_remote = 0;
++
++	void Log(const char* fmt, ...) noexcept;
++	void Kill(Instance* instance) noexcept;
++	void Apply(Instance* instance, Record& record) noexcept;
++	void Spawn(int id, Record& record) noexcept;
++	bool GetSmoothed(const Record& record, EnemyState& state) const noexcept;
++
++public:
++	Enemies(Net& net, LogFunction log);
++
++	void Install() noexcept;
++
++	// Once per frame while in a level and online. canRun: our own Lara can be chased.
++	void Update(bool canRun) noexcept;
++
++	// Offline, everything goes back to normal
++	void Release() noexcept;
++
++	void OnUpdate(const EnemyUpdate& update) noexcept;
++	void OnDamage(const NetEvent& event) noexcept;
++	void OnKill(const NetEvent& event) noexcept;
++	void OnDead(const NetEvent& event) noexcept;
++	void SendDead(int target) noexcept;
++
++	// This machine loaded a save. everybody: so did all the others, nothing before it counts any more.
++	void Reloaded(bool everybody) noexcept;
++
++	int GetOwned() const noexcept { return m_owned; }
++	int GetRemote() const noexcept { return m_remote; }
++
++	// For the hooks
++	bool IsRemote(Instance* instance) noexcept;
++	bool SendDamage(Instance* instance, const float* direction, float amount, int type) noexcept;
++	void BeforeKill(Instance* instance) noexcept;
++	void AfterKill(Instance* instance) noexcept;
++};
+diff --git a/src/coop/Events.h b/src/coop/Events.h
+new file mode 100644
+index 0000000..d663db3
+--- /dev/null
++++ b/src/coop/Events.h
+@@ -0,0 +1,34 @@
++#pragma once
++
++#include <cstdint>
++
++// Things which reach the other players for certain, sent with Net::SendEvent
++enum CoopEvent : uint8_t
++{
++	EVENT_CINE,					// Somebody started a cutscene
++	EVENT_CHECKPOINT,			// The host's save memory
++	EVENT_CHECKPOINT_REACHED,	// A client touched a checkpoint
++	EVENT_CHECKPOINT_REQUEST,	// A client wants to go to the host's checkpoint
++	EVENT_ENEMY_DAMAGE,
++	EVENT_ENEMY_KILL,
++	EVENT_ENEMY_DEAD,			// All enemies killed so far, for somebody who joins
++	EVENT_ITEM_TAKEN,			// Somebody picked up a mission item
++	EVENT_ITEM_USED,
++	EVENT_ITEM_SCRIPT,			// A level script gave or took one, which may happen on every machine
++	EVENT_ITEM_HOLE,			// Something was put into a cog or key hole
++	EVENT_ITEM_POOL,			// The host's count of all items
++	EVENT_ITEM_ALL				// Everything the host knows about items
++};
++
++#pragma pack(push, 1)
++struct CineEvent { uint8_t flag; char name[64]; };
++struct CheckpointEvent { uint8_t reload; int16_t level; };	// Followed by the packed save memory
++struct CheckpointReachedEvent { int32_t id; };
++struct EnemyDamageEvent { int32_t id; float amount; int32_t type; float direction[3]; uint8_t hops; };
++struct EnemyKillEvent { int32_t id; };
++struct ItemTakenEvent { uint16_t epoch; int32_t id; uint8_t slot; int8_t amount; };
++struct ItemCountEvent { uint16_t epoch; uint8_t slot; int8_t amount; };
++struct ItemHoleEvent { uint16_t epoch; int32_t id; int16_t state; };
++struct ItemPoolEvent { uint16_t epoch; int16_t pool[32]; };
++struct ItemAllEvent { uint16_t epoch; int16_t pool[32]; uint16_t taken; uint16_t holes; };	// Followed by the IDs, and then IDs with states
++#pragma pack(pop)
+diff --git a/src/coop/ItemBook.h b/src/coop/ItemBook.h
+new file mode 100644
+index 0000000..97b4979
+--- /dev/null
++++ b/src/coop/ItemBook.h
+@@ -0,0 +1,349 @@
++#pragma once
++
++#include <algorithm>
++#include <cstdint>
++#include <cstring>
++#include <functional>
++#include <map>
++#include <set>
++#include <vector>
++
++#include "Events.h"
++
++// What all players together know about mission items: how many there are, which ones are gone from the levels and
++// what the cog and key holes look like. Doesn't touch the game, so it can be tested without it.
++class ItemBook
++{
++public:
++	static constexpr int First = 8;		// Everything before are weapons and medkits
++	static constexpr int Count = 32;
++	static constexpr int Players = 4;
++	static constexpr int MaxId = 0x4000;
++	static constexpr uint32_t ScriptWindow = 120000;
++	static constexpr uint32_t ReconcileDelay = 3000;
++	static constexpr uint32_t QuietTime = 1500;
++	static constexpr uint32_t ConflictTime = 5000;
++
++	// Everybody (-1) or one player
++	using Sender = std::function<void(int target, uint8_t type, const void* data, size_t size)>;
++
++	struct Hole
++	{
++		int16_t state = 0;
++		uint32_t local = 0;		// When it was changed here, 0 if somebody else did
++	};
++
++private:
++	// The same script runs on every machine. The most any of them has seen counts, not all together.
++	struct Script
++	{
++		int sums[Players] = {};
++		int most = 0;
++		uint32_t until = 0;
++	};
++
++	struct World
++	{
++		int pool[Count] = {};
++		std::set<int> taken;
++		std::map<int, Hole> holes;
++	};
++
++	Sender m_send;
++	World m_now;
++	World m_saved;	// At the last checkpoint
++	Script m_scripts[Count][2];
++	uint32_t m_used[Count] = {};
++	uint32_t m_conflict[Count] = {};
++	uint16_t m_epoch = 1;
++	int m_me = 0;
++	bool m_synced = true;
++	bool m_client = false;
++	uint32_t m_localChange = 0;
++	uint32_t m_reconcile = 0;
++
++	static bool IsSlot(int slot) noexcept { return slot >= First && slot < First + Count; }
++
++	void Changed(uint32_t now, bool local) noexcept
++	{
++		now = now ? now : 1;
++		if (local) m_localChange = now;
++		if (!m_client) m_reconcile = now;
++	}
++
++	void AddScript(int player, int slot, int amount, uint32_t now) noexcept
++	{
++		auto& script = m_scripts[slot - First][amount < 0];
++
++		if ((int32_t)(now - script.until) >= 0) script = {};
++
++		script.until = now + ScriptWindow;
++		script.sums[player] += amount < 0 ? -amount : amount;
++
++		if (script.sums[player] > script.most)
++		{
++			auto extra = script.sums[player] - script.most;
++			script.most = script.sums[player];
++			m_now.pool[slot - First] += amount < 0 ? -extra : extra;
++		}
++	}
++
++	template<typename T>
++	bool Read(const std::vector<uint8_t>& data, T& event) const noexcept
++	{
++		if (data.size() != sizeof(event)) return false;
++		memcpy(&event, data.data(), sizeof(event));
++		return m_synced && event.epoch == m_epoch;
++	}
++
++	void ClearShortTerm() noexcept
++	{
++		for (auto& slot : m_scripts) for (auto& script : slot) script = {};
++		std::fill(std::begin(m_used), std::end(m_used), 0);
++		std::fill(std::begin(m_conflict), std::end(m_conflict), 0);
++		m_reconcile = 0;
++		m_localChange = 0;
++	}
++
++	void NewEpoch() noexcept
++	{
++		m_epoch = m_epoch == 0xFFFF ? 1 : m_epoch + 1;
++		ClearShortTerm();
++	}
++
++public:
++	explicit ItemBook(Sender send) : m_send(send) {}
++
++	// False while a client waits for the host's items
++	bool IsSynced() const noexcept { return m_synced; }
++	int GetPool(int slot) const noexcept { return std::max(0, m_now.pool[slot - First]); }
++	const std::set<int>& GetTaken() const noexcept { return m_now.taken; }
++	const std::map<int, Hole>& GetHoles() const noexcept { return m_now.holes; }
++
++	void Join(int me) noexcept
++	{
++		m_me = me;
++		m_client = true;
++		m_synced = false;
++		ClearShortTerm();
++	}
++
++	// Hosting, or alone
++	void Lead(int me = 0) noexcept
++	{
++		m_me = me;
++		m_client = false;
++		m_synced = true;
++		NewEpoch();
++	}
++
++	// Things which happened on this machine
++
++	// Returns false when somebody else got it already
++	bool Take(int id, int slot, int amount, uint32_t now) noexcept
++	{
++		if (!m_synced || !IsSlot(slot) || !m_now.taken.insert(id).second) return false;
++
++		m_now.pool[slot - First] += amount;
++		ItemTakenEvent event = { m_epoch, id, (uint8_t)slot, (int8_t)amount };
++		m_send(-1, EVENT_ITEM_TAKEN, &event, sizeof(event));
++		Changed(now, true);
++		return true;
++	}
++
++	void Use(int slot, int amount, uint32_t now) noexcept
++	{
++		if (!m_synced || !IsSlot(slot)) return;
++
++		m_now.pool[slot - First] -= amount;
++		if (amount > 0) m_used[slot - First] = now ? now : 1;
++		ItemCountEvent event = { m_epoch, (uint8_t)slot, (int8_t)amount };
++		m_send(-1, EVENT_ITEM_USED, &event, sizeof(event));
++		Changed(now, true);
++	}
++
++	void ScriptChange(int slot, int amount, uint32_t now) noexcept
++	{
++		if (!m_synced || !IsSlot(slot) || !amount) return;
++
++		AddScript(m_me, slot, amount, now);
++		ItemCountEvent event = { m_epoch, (uint8_t)slot, (int8_t)amount };
++		m_send(-1, EVENT_ITEM_SCRIPT, &event, sizeof(event));
++		Changed(now, true);
++	}
++
++	void SetHole(int id, int state, uint32_t now) noexcept
++	{
++		if (!m_synced) return;
++
++		m_now.holes[id] = { (int16_t)state, now ? now : 1 };
++		ItemHoleEvent event = { m_epoch, id, (int16_t)state };
++		m_send(-1, EVENT_ITEM_HOLE, &event, sizeof(event));
++	}
++
++	// Something went wrong here and keeps going wrong, stop asking for it
++	void AcceptHole(int id, int state) noexcept
++	{
++		m_now.holes[id] = { (int16_t)state, 0 };
++	}
++
++	// Things from the others. slotOfHole: which item a hole takes, -1 if that isn't known here.
++	bool Receive(int from, uint8_t type, const std::vector<uint8_t>& data, uint32_t now, const std::function<int(int)>& slotOfHole) noexcept
++	{
++		if (from < 0 || from >= Players) return false;
++
++		if (type == EVENT_ITEM_TAKEN)
++		{
++			ItemTakenEvent event;
++			if (!Read(data, event) || !IsSlot(event.slot) || event.id <= 0 || event.id >= MaxId || !m_now.taken.insert((int)event.id).second) return false;
++			m_now.pool[event.slot - First] += event.amount;
++			Changed(now, false);
++			return true;
++		}
++
++		if (type == EVENT_ITEM_USED || type == EVENT_ITEM_SCRIPT)
++		{
++			ItemCountEvent event;
++			if (!Read(data, event) || !IsSlot(event.slot) || !event.amount) return false;
++			if (type == EVENT_ITEM_USED) m_now.pool[event.slot - First] -= event.amount;
++			else AddScript(from, event.slot, event.amount, now);
++			Changed(now, false);
++			return true;
++		}
++
++		if (type == EVENT_ITEM_HOLE)
++		{
++			ItemHoleEvent event;
++			if (!Read(data, event) || event.id <= 0 || event.id >= MaxId) return false;
++			int id = event.id;
++			auto& hole = m_now.holes[id];
++
++			// Two players filled the same hole before they heard of each other, one of them gets the item back
++			if (hole.local && hole.state == event.state && now - hole.local < ConflictTime && m_me > from)
++			{
++				auto slot = slotOfHole(id);
++				if (IsSlot(slot)) m_conflict[slot - First] = now ? now : 1;
++			}
++
++			hole = { event.state, 0 };
++			return true;
++		}
++
++		if (from != 0 || !m_client) return false;
++
++		if (type == EVENT_ITEM_POOL)
++		{
++			ItemPoolEvent event;
++			if (!Read(data, event)) return false;
++
++			// It doesn't know yet what we just did. It counts again after that.
++			if (m_localChange && now - m_localChange < QuietTime) return false;
++
++			for (int i = 0; i < Count; i++) m_now.pool[i] = event.pool[i];
++			return true;
++		}
++
++		if (type == EVENT_ITEM_ALL)
++		{
++			ItemAllEvent event;
++			if (data.size() < sizeof(event)) return false;
++			memcpy(&event, data.data(), sizeof(event));
++			if (data.size() != sizeof(event) + event.taken * 2 + event.holes * 4) return false;
++
++			auto read = [&, next = data.data() + sizeof(event)]() mutable { uint16_t value; memcpy(&value, next, 2); next += 2; return value; };
++			m_now = {};
++			for (int i = 0; i < Count; i++) m_now.pool[i] = event.pool[i];
++
++			for (int i = 0; i < event.taken; i++)
++			{
++				auto id = read();
++				if (id > 0 && id < MaxId) m_now.taken.insert(id);
++			}
++
++			for (int i = 0; i < event.holes; i++)
++			{
++				auto id = read();
++				auto state = (int16_t)read();
++				if (id > 0 && id < MaxId) m_now.holes[id] = { state, 0 };
++			}
++
++			ClearShortTerm();
++			m_epoch = event.epoch;
++			m_synced = true;
++			return true;
++		}
++
++		return false;
++	}
++
++	void Update(uint32_t now) noexcept
++	{
++		for (int i = 0; i < Count; i++)
++		{
++			if (!m_conflict[i]) continue;
++
++			if (m_used[i] && now - m_used[i] < ConflictTime * 2)
++			{
++				m_conflict[i] = m_used[i] = 0;
++				Use(First + i, -1, now);
++			}
++			else if (now - m_conflict[i] > ConflictTime)
++			{
++				m_conflict[i] = 0;
++			}
++		}
++
++		if (!m_client && m_reconcile && now - m_reconcile > ReconcileDelay)
++		{
++			m_reconcile = 0;
++			SendPool();
++		}
++	}
++
++	void SendPool() noexcept
++	{
++		ItemPoolEvent event = { m_epoch };
++
++		// More used than there were, everybody put the last one somewhere
++		for (int i = 0; i < Count; i++) event.pool[i] = (int16_t)(m_now.pool[i] = std::max(0, m_now.pool[i]));
++		m_send(-1, EVENT_ITEM_POOL, &event, sizeof(event));
++	}
++
++	void SendAll(int target) noexcept
++	{
++		ItemAllEvent header = { m_epoch };
++		for (int i = 0; i < Count; i++) header.pool[i] = (int16_t)m_now.pool[i];
++		header.taken = (uint16_t)m_now.taken.size();
++		header.holes = (uint16_t)m_now.holes.size();
++
++		std::vector<uint8_t> data((uint8_t*)&header, (uint8_t*)&header + sizeof(header));
++		auto write = [&](uint16_t value) { data.push_back(value & 0xFF); data.push_back(value >> 8); };
++		for (auto id : m_now.taken) write((uint16_t)id);
++		for (auto& hole : m_now.holes) { write((uint16_t)hole.first); write((uint16_t)hole.second.state); }
++		m_send(target, EVENT_ITEM_ALL, data.data(), data.size());
++	}
++
++	// The game made a checkpoint which counts for everybody
++	void Save() noexcept { m_saved = m_now; }
++
++	// Everybody goes back to that checkpoint
++	void Rollback() noexcept
++	{
++		m_now = m_saved;
++		NewEpoch();
++	}
++
++	// Another game was started
++	void Clear() noexcept
++	{
++		m_now = {};
++		m_saved = {};
++		NewEpoch();
++	}
++
++	// Without telling anybody
++	void SetPool(int slot, int count) noexcept
++	{
++		m_now.pool[slot - First] = count;
++	}
++};
+diff --git a/src/coop/Items.cpp b/src/coop/Items.cpp
+new file mode 100644
+index 0000000..2c8553c
+--- /dev/null
++++ b/src/coop/Items.cpp
+@@ -0,0 +1,556 @@
++#include <MinHook.h>
++#include <cstdarg>
++#include <cstdio>
++#include <vector>
++
++#include "Items.h"
++#include "game/Game.h"
++#include "instance/Instances.h"
++#include "util/Hooking.h"
++
++#ifdef TRAE
++
++static constexpr uintptr_t PickUp = 0x5B0C10;		// (player extra data, instance)
++static constexpr uintptr_t ItemMessage = 0x5319B0;	// (instance, message) of all items the player holds
++static constexpr uintptr_t GiveItem = 0x5B0890;		// (slot, object or -1, count)
++static constexpr uintptr_t PostMessage_ = 0x4580B0;
++static constexpr uintptr_t KillInstance = 0x459820;	// Also remembers that it is gone
++static constexpr uintptr_t SetGone = 0x5C3C40;		// (intro ID, gone)
++
++static constexpr int MessageRemoveItem = 0x40073;
++static constexpr int MessageSetCount = 0x40076;
++static constexpr int MessageSetState = 0x800090;
++static constexpr int MessagePlayTransition = 0x800091;
++
++// Things which can be picked up and things which can be operated
++static constexpr int ThingFamily = 0xB00B;
++static constexpr int TypeMachine = 6;
++static constexpr int TypePickup = 0x23;
++
++static constexpr int StateMagic = 0x2714;
++static constexpr int TransitionMagic = 0x2776;
++
++static Items* s_items = nullptr;
++static int(*s_PickUp)(char*, Instance*) = nullptr;
++static int(*s_ItemMessage)(Instance*, int*) = nullptr;
++
++template<typename T>
++static inline T& Field(void* object, unsigned int offset) noexcept
++{
++	return *(T*)((char*)object + offset);
++}
++
++static char* PlayerData() noexcept
++{
++	return *(char**)0x86C90C;
++}
++
++static Instance* GetItem(int slot) noexcept
++{
++	auto data = PlayerData();
++	return data ? Field<Instance*>(data, 0x3EC + slot * 8) : nullptr;
++}
++
++static bool IsThing(Instance* instance, int type) noexcept
++{
++	return instance->data && instance->extraData && instance->introUniqueID > 0 && instance->introUniqueID < ItemBook::MaxId &&
++		Field<uint16_t>(instance->data, 4) == ThingFamily && Field<uint16_t>(instance->data, 2) == type && !(Field<unsigned int>(instance, 0xA4) & 0x20020);
++}
++
++// Where the hole is going, or where it is when it isn't moving
++static char* GetState(Instance* instance, bool& moving) noexcept
++{
++	auto machine = Field<char*>(instance, 0x258);
++
++	if (!machine)
++	{
++		return nullptr;
++	}
++
++	auto next = Field<char*>(machine, 8);
++	auto state = next ? next : Field<char*>(machine, 4);
++	moving = next != nullptr;
++
++	return state && Field<uint16_t>(state, 0) == StateMagic ? state : nullptr;
++}
++
++static int HookPickUp(char* player, Instance* instance)
++{
++	// Another player's puppet doesn't pick up anything
++	if (!s_items || !instance || !PlayerData() || player != PlayerData() - 0x70)
++	{
++		return s_PickUp(player, instance);
++	}
++
++	int before[ItemBook::Count];
++	for (int i = 0; i < ItemBook::Count; i++) before[i] = s_items->GetCount(ItemBook::First + i);
++
++	auto id = instance->introUniqueID;
++	auto result = s_PickUp(player, instance);
++	s_items->OnPickedUp(id, before);
++
++	return result;
++}
++
++static int HookItemMessage(Instance* instance, int* message)
++{
++	auto slot = s_items && instance ? s_items->GetSlot(instance) : -1;
++	auto before = slot >= 0 ? s_items->GetCount(slot) : 0;
++	auto id = message ? *message : 0;
++	auto result = s_ItemMessage(instance, message);
++
++	// The same handler also gets the messages which set the count
++	if (slot >= 0 && (id == 0x800120 || id == (int)0x80000062)) s_items->OnUsed(slot, before);
++
++	return result;
++}
++
++Items::Items(Net& net, LogFunction log) : m_net(net), m_log(log),
++	m_book([this](int target, uint8_t type, const void* data, size_t size)
++	{
++		auto status = m_net.GetStatus();
++
++		if (status == Net::Status::Hosting || status == Net::Status::Joined)
++		{
++			m_net.SendEvent(target < 0 ? Net::Everybody : target, type, data, size);
++		}
++	})
++{
++}
++
++void Items::Log(const char* fmt, ...) noexcept
++{
++	char text[256];
++	va_list args;
++	va_start(args, fmt);
++	vsnprintf(text, sizeof(text), fmt, args);
++	va_end(args);
++	m_log(text);
++}
++
++void Items::Install() noexcept
++{
++	s_items = this;
++	m_installed = true;
++
++	MH_CreateHook((void*)PickUp, (void*)HookPickUp, (void**)&s_PickUp);
++	MH_CreateHook((void*)ItemMessage, (void*)HookItemMessage, (void**)&s_ItemMessage);
++	MH_EnableHook((void*)PickUp);
++	MH_EnableHook((void*)ItemMessage);
++}
++
++int Items::GetSlot(Instance* item) const noexcept
++{
++	for (int slot = ItemBook::First; slot < ItemBook::First + ItemBook::Count; slot++)
++	{
++		if (GetItem(slot) == item) return slot;
++	}
++
++	return -1;
++}
++
++int Items::GetCount(int slot) const noexcept
++{
++	auto item = GetItem(slot);
++	return item && item->extraData ? Field<int16_t>(item->extraData, 0x4C) : 0;
++}
++
++void Items::SetCount(int slot, int count) noexcept
++{
++	m_applying = true;
++
++	if (count <= 0)
++	{
++		if (GetItem(slot)) Hooking::Call(PostMessage_, Game::GetPlayerInstance(), MessageRemoveItem, slot);
++	}
++	else
++	{
++		if (!GetItem(slot))
++		{
++			// Same as the game does when it loads a save, without holding it up
++			auto& quiet = *(char*)0x86DFF2;
++			auto wasQuiet = quiet;
++			quiet = 1;
++			Hooking::Call(GiveItem, slot, -1, count);
++			quiet = wasQuiet;
++		}
++
++		if (auto item = GetItem(slot)) Hooking::Call(PostMessage_, item, MessageSetCount, count);
++	}
++
++	m_applying = false;
++}
++
++void Items::OnPickedUp(int id, const int* before) noexcept
++{
++	if (m_applying) return;
++
++	for (int i = 0; i < ItemBook::Count; i++)
++	{
++		auto slot = ItemBook::First + i;
++		auto count = GetCount(slot);
++		auto extra = count - before[i];
++
++		if (extra <= 0) continue;
++
++		// Only what is placed in the level has the same ID for everybody
++		if (id > 0 && id < ItemBook::MaxId)
++		{
++			auto first = m_book.Take(id, slot, extra, Net::Now());
++			Log("picked up item %d (%d) x%d%s", slot, id, extra, first ? "" : ", somebody else has it already");
++		}
++		else
++		{
++			m_book.ScriptChange(slot, extra, Net::Now());
++			Log("picked up item %d (dynamic) x%d", slot, extra);
++		}
++
++		m_have[i] = count;
++	}
++}
++
++void Items::OnUsed(int slot, int before) noexcept
++{
++	auto count = GetCount(slot);
++
++	if (m_applying || count >= before) return;
++
++	m_book.Use(slot, before - count, Net::Now());
++	m_have[slot - ItemBook::First] = count;
++	Log("used item %d x%d, %d left", slot, before - count, count);
++}
++
++void Items::StatusChanged() noexcept
++{
++	if (!m_installed) return;
++
++	if (IsClient())
++	{
++		m_book.Join(m_net.GetLocalId());
++	}
++	else
++	{
++		m_book.Lead();
++	}
++
++	m_holes.clear();
++}
++
++bool Items::Receive(const NetEvent& event) noexcept
++{
++	if (!m_installed || event.type < EVENT_ITEM_TAKEN || event.type > EVENT_ITEM_ALL) return false;
++
++	auto used = m_book.Receive(event.from, event.type, event.data, Net::Now(), [this](int id)
++	{
++		auto hole = m_holes.find(id);
++		return hole == m_holes.end() ? -1 : hole->second.slot;
++	});
++
++	if (event.type == EVENT_ITEM_ALL && used)
++	{
++		// Holes get another chance, and nothing we had before counts
++		m_holes.clear();
++		m_adopt = false;
++		Log("got the host's items, %u gone, %u holes", (unsigned int)m_book.GetTaken().size(), (unsigned int)m_book.GetHoles().size());
++	}
++	else if (event.type != EVENT_ITEM_POOL)
++	{
++		Log("item event %d from player %d%s", event.type, event.from, used ? "" : " ignored");
++	}
++
++	return true;
++}
++
++void Items::SendAll(int target) noexcept
++{
++	// It follows for everybody as soon as we know it ourselves
++	if (m_installed && !(m_adopt && m_adoptAll))
++	{
++		m_book.SendAll(target);
++	}
++}
++
++void Items::OnSaved(bool started) noexcept
++{
++	if (!m_installed || IsClient()) return;
++
++	if (started)
++	{
++		m_book.Clear();
++		m_holes.clear();
++		m_adopt = m_adoptAll = true;
++		m_settled = false;
++	}
++
++	m_book.Save();
++}
++
++void Items::OnRestored(bool fromFile) noexcept
++{
++	if (!m_installed) return;
++
++	// Everything in the level starts again
++	m_holes.clear();
++	m_settled = false;
++	m_player = nullptr;
++	m_restored = true;
++
++	if (IsClient())
++	{
++		// Only this player did, the others still have it all
++		return;
++	}
++
++	if (fromFile)
++	{
++		m_book.Clear();
++		m_adopt = m_adoptAll = true;
++	}
++	else
++	{
++		m_book.Rollback();
++		SendAll(Net::Everybody);
++	}
++}
++
++void Items::OnSwitched() noexcept
++{
++	m_restored = true;
++	m_settled = false;
++	m_player = nullptr;
++}
++
++void Items::UpdateCounts() noexcept
++{
++	auto now = Net::Now();
++
++	for (int i = 0; i < ItemBook::Count; i++)
++	{
++		auto slot = ItemBook::First + i;
++		auto count = GetCount(slot);
++
++		// Not picked up and not used, so a script did it
++		if (count != m_have[i])
++		{
++			Log("script changed item %d from %d to %d", slot, m_have[i], count);
++			m_book.ScriptChange(slot, count - m_have[i], now);
++			m_have[i] = count;
++		}
++
++		auto pool = m_book.GetPool(slot);
++
++		if (count == pool || (m_failed[i] == pool + 1 && (int32_t)(now - m_retry[i]) < 0)) continue;
++
++		SetCount(slot, pool);
++		m_have[i] = GetCount(slot);
++
++		if (m_have[i] == pool)
++		{
++			m_failed[i] = 0;
++			Log("item %d is now x%d", slot, pool);
++		}
++		else
++		{
++			if (m_failed[i] != pool + 1) Log("item %d should be x%d but is x%d", slot, pool, m_have[i]);
++			m_failed[i] = pool + 1;
++			m_retry[i] = now + RetryTime;
++		}
++	}
++}
++
++void Items::UpdateHole(Instance* instance) noexcept
++{
++	auto slot = Field<uint8_t>(instance->data, 0x3A);
++
++	if (slot < ItemBook::First || slot >= ItemBook::First + ItemBook::Count) return;
++
++	bool moving;
++	auto state = GetState(instance, moving);
++
++	if (!state) return;
++
++	auto now = Net::Now();
++	auto id = instance->introUniqueID;
++	auto current = (int)Field<int16_t>(state, 2);
++	auto& hole = m_holes[id];
++	auto wanted = m_book.GetHoles().find(id);
++	auto differs = wanted != m_book.GetHoles().end() && wanted->second.state != current;
++
++	hole.slot = slot;
++
++	if (hole.seen && hole.state != current)
++	{
++		hole.state = current;
++
++		if (differs || wanted == m_book.GetHoles().end())
++		{
++			// It goes back and forth on two machines, leave it
++			if (++hole.changes > 20) return;
++
++			Log("hole %d (item %d) went to state %d", id, slot, current);
++			m_book.SetHole(id, current, now);
++			hole.tries = 0;
++		}
++
++		return;
++	}
++
++	hole.seen = true;
++	hole.state = current;
++
++	if (!differs)
++	{
++		hole.tries = 0;
++		return;
++	}
++
++	if (moving || (int32_t)(now - hole.retry) < 0) return;
++
++	auto target = (int)wanted->second.state;
++
++	if (++hole.tries > 5)
++	{
++		Log("hole %d doesn't go from state %d to %d", id, current, target);
++		m_book.AcceptHole(id, current);
++		return;
++	}
++
++	hole.retry = now + 2000;
++
++	// The way the game would get there, with animation and everything
++	auto count = Field<int>(state, 0x18);
++
++	for (int i = 0; hole.tries < 4 && i < count && count < 32; i++)
++	{
++		auto transition = Field<char*>(state, 0x1C + i * 4);
++
++		if (!transition || Field<uint16_t>(transition, 0) != TransitionMagic) continue;
++
++		auto next = Field<char*>(transition, 0x14);
++
++		if (next && Field<uint16_t>(next, 0) == StateMagic && Field<int16_t>(next, 2) == target)
++		{
++			Log("hole %d (item %d) follows from state %d to %d", id, slot, current, target);
++			Hooking::Call(PostMessage_, instance, MessagePlayTransition, (int)Field<int16_t>(transition, 2));
++			auto after = GetState(instance, moving);
++			if (after) hole.state = Field<int16_t>(after, 2);
++			return;
++		}
++	}
++
++	Log("hole %d (item %d) jumps from state %d to %d", id, slot, current, target);
++	Hooking::Call(PostMessage_, instance, MessageSetState, target);
++	auto after = GetState(instance, moving);
++	if (after) hole.state = Field<int16_t>(after, 2);
++}
++
++void Items::UpdateLevel() noexcept
++{
++	std::vector<Instance*> gone, holes;
++	auto& taken = m_book.GetTaken();
++	auto data = PlayerData();
++	auto reaching = data ? Field<char*>(data, 0x1FC) : nullptr;
++	auto reached = reaching ? Field<Instance*>(reaching, 0x210) : nullptr;
++
++	Instances::Iterate([&](Instance* instance)
++	{
++		if (IsThing(instance, TypeMachine))
++		{
++			holes.push_back(instance);
++		}
++		else if (IsThing(instance, TypePickup) && taken.count(instance->introUniqueID) && !Field<void*>(instance, 0xB8) &&
++			instance != reached && GetSlot(instance) < 0)
++		{
++			gone.push_back(instance);
++		}
++	});
++
++	for (auto instance : gone)
++	{
++		Log("removed pickup %d, somebody has it", instance->introUniqueID);
++		Hooking::Call(KillInstance, instance);
++	}
++
++	// The game looks at this before it adds something to the level, and saves it
++	for (auto id : taken)
++	{
++		Hooking::Call(SetGone, id, 1);
++	}
++
++	for (auto instance : holes)
++	{
++		UpdateHole(instance);
++	}
++}
++
++void Items::Update(bool canChange) noexcept
++{
++	if (!m_installed) return;
++
++	auto now = Net::Now();
++	auto player = Game::GetPlayerInstance();
++	auto loading = *(char*)0x838410 != 0 || *(char*)0x838411 != 0 || Game::GetGameTracker()->levelDone != 0;
++
++	// Paused or in a menu in between
++	if (now - m_lastUpdate > 2000) m_playerSince = now;
++	m_lastUpdate = now;
++
++	if (loading || !player || !PlayerData() || Field<float>(PlayerData(), 0x6C0) <= 0.f)
++	{
++		m_settled = false;
++		return;
++	}
++
++	if (player != m_player)
++	{
++		m_newPlayer = m_newPlayer || m_player;
++		m_player = player;
++		m_playerSince = now;
++		m_settled = false;
++	}
++
++	if (!m_settled)
++	{
++		if (now - m_playerSince < SettleTime) return;
++
++		auto level = *(char**)0x895404 ? Field<int16_t>(*(char**)0x895404, 0xA) : 0;
++
++		// Somewhere else without going back to a checkpoint: a new level. The game decides what the host keeps.
++		if (!m_restored && !IsClient() && (m_newPlayer || level != m_level)) m_adopt = true;
++
++		m_settled = true;
++		m_restored = false;
++		m_newPlayer = false;
++		m_level = level;
++
++		for (int i = 0; i < ItemBook::Count; i++)
++		{
++			m_have[i] = GetCount(ItemBook::First + i);
++			m_failed[i] = 0;
++			if (m_adopt && !IsClient()) m_book.SetPool(ItemBook::First + i, m_have[i]);
++		}
++
++		if (m_adopt && !IsClient())
++		{
++			Log("items counted");
++			if (m_adoptAll) m_book.SendAll(-1);
++			else m_book.SendPool();
++			m_adopt = m_adoptAll = false;
++			m_book.Save();
++		}
++	}
++
++	m_book.Update(now);
++
++	if (!m_book.IsSynced()) return;
++
++	if (canChange) UpdateCounts();
++
++	if (now - m_lastScan >= ScanInterval)
++	{
++		m_lastScan = now;
++		UpdateLevel();
++	}
++}
++
++#endif
+diff --git a/src/coop/Items.h b/src/coop/Items.h
+new file mode 100644
+index 0000000..e8c13a2
+--- /dev/null
++++ b/src/coop/Items.h
+@@ -0,0 +1,90 @@
++#pragma once
++
++#include <functional>
++#include <map>
++#include <string>
++
++#include "ItemBook.h"
++#include "Net.h"
++
++struct Instance;
++
++// Mission items like cogs and keys belong to all players together, and so does what is done with them
++class Items
++{
++public:
++	using LogFunction = std::function<void(const std::string&)>;
++
++	static constexpr uint32_t SettleTime = 500;
++	static constexpr uint32_t RetryTime = 3000;
++	static constexpr uint32_t ScanInterval = 100;
++
++private:
++	struct HoleHere
++	{
++		int slot = -1;
++		int state = 0;
++		int tries = 0;
++		int changes = 0;
++		uint32_t retry = 0;
++		bool seen = false;
++	};
++
++	Net& m_net;
++	LogFunction m_log;
++	ItemBook m_book;
++	std::map<int, HoleHere> m_holes;
++	int m_have[ItemBook::Count] = {};		// What we had when we last looked
++	uint32_t m_retry[ItemBook::Count] = {};
++	int m_failed[ItemBook::Count] = {};
++	Instance* m_player = nullptr;
++	uint32_t m_playerSince = 0;
++	uint32_t m_lastUpdate = 0;
++	uint32_t m_lastScan = 0;
++	bool m_settled = false;
++	bool m_restored = false;	// The new player comes from a checkpoint
++	bool m_adopt = true;		// What the game gave us is right, not what we had written down
++	bool m_adoptAll = false;	// Tell the others everything then, not just the counts
++	bool m_applying = false;
++	bool m_newPlayer = false;
++	int m_level = 0;
++	bool m_installed = false;
++
++	void Log(const char* fmt, ...) noexcept;
++	bool IsClient() const noexcept { return m_net.GetStatus() == Net::Status::Joined; }
++	void SetCount(int slot, int count) noexcept;
++	void UpdateCounts() noexcept;
++	void UpdateLevel() noexcept;
++	void UpdateHole(Instance* instance) noexcept;
++
++public:
++	Items(Net& net, LogFunction log);
++
++	void Install() noexcept;
++
++	// Every frame while in a level, also when offline. canChange: the player is alive and nothing else is going on.
++	void Update(bool canChange) noexcept;
++
++	// A session started or ended
++	void StatusChanged() noexcept;
++
++	bool Receive(const NetEvent& event) noexcept;
++
++	// Host, together with the checkpoint for somebody who joins
++	void SendAll(int target) noexcept;
++
++	// The game made a checkpoint. started: it is the first one of a new game.
++	void OnSaved(bool started) noexcept;
++
++	// The game went back to a checkpoint
++	void OnRestored(bool fromFile) noexcept;
++
++	// The player is replaced, but keeps everything
++	void OnSwitched() noexcept;
++
++	// For the hooks
++	int GetSlot(Instance* item) const noexcept;
++	int GetCount(int slot) const noexcept;
++	void OnPickedUp(int id, const int* before) noexcept;
++	void OnUsed(int slot, int before) noexcept;
++};
+diff --git a/src/coop/Link.h b/src/coop/Link.h
+new file mode 100644
+index 0000000..0e9c850
+--- /dev/null
++++ b/src/coop/Link.h
+@@ -0,0 +1,177 @@
++#pragma once
++
++#include <cstdint>
++#include <deque>
++#include <map>
++#include <vector>
++
++// Delivers messages of any size in order over a connection which loses packets.
++// Knows nothing about sockets, which makes it possible to test on its own.
++class Link
++{
++public:
++	static constexpr int FragmentSize = 1000;
++	static constexpr uint32_t Window = 32;
++	static constexpr size_t MaxMessage = 1 << 20;
++	static constexpr size_t MaxQueued = 8192;	// Fragments
++
++	using Message = std::vector<uint8_t>;
++
++private:
++	struct Fragment
++	{
++		uint32_t seq = 0;
++		uint8_t last = 0;
++		bool sent = false;
++		bool resent = false;
++		bool acked = false;
++		uint32_t sentAt = 0;
++		Message data;
++	};
++
++	std::deque<Fragment> m_out;
++	uint32_t m_nextSeq = 1;
++	uint32_t m_roundTrip = 200;
++
++	uint32_t m_expected = 1;
++	std::map<uint32_t, Fragment> m_early;
++	Message m_partial;
++
++public:
++	bool Queue(const Message& message)
++	{
++		if (message.empty() || message.size() > MaxMessage || m_out.size() > MaxQueued)
++		{
++			return false;
++		}
++
++		for (size_t i = 0; i < message.size(); i += FragmentSize)
++		{
++			auto end = i + FragmentSize < message.size() ? i + FragmentSize : message.size();
++
++			Fragment fragment;
++			fragment.seq = m_nextSeq++;
++			fragment.last = end == message.size();
++			fragment.data.assign(message.begin() + i, message.begin() + end);
++			m_out.push_back(std::move(fragment));
++		}
++
++		return true;
++	}
++
++	bool Idle() const { return m_out.empty(); }
++
++	// Calls send(seq, last, data) for everything which has to go out now
++	template<typename Send>
++	void Pump(uint32_t now, Send send)
++	{
++		auto wait = m_roundTrip * 2 + 30;
++		wait = wait > 1000 ? 1000 : wait;
++		auto budget = 8;
++
++		for (size_t i = 0; i < m_out.size() && i < Window && budget > 0; i++)
++		{
++			auto& fragment = m_out[i];
++
++			if (fragment.acked || (fragment.sent && now - fragment.sentAt < wait))
++			{
++				continue;
++			}
++
++			fragment.resent = fragment.sent;
++			fragment.sent = true;
++			fragment.sentAt = now;
++			budget--;
++			send(fragment.seq, fragment.last, fragment.data);
++		}
++	}
++
++	// next: first one the other side misses. mask: the ones after that which it already has
++	void OnAck(uint32_t now, uint32_t next, uint32_t mask)
++	{
++		for (auto& fragment : m_out)
++		{
++			auto offset = fragment.seq - next;
++			auto had = (int32_t)offset < 0 || (offset >= 1 && offset <= 32 && (mask >> (offset - 1) & 1));
++
++			if (had && fragment.sent && !fragment.acked)
++			{
++				fragment.acked = true;
++
++				if (!fragment.resent)
++				{
++					m_roundTrip = (m_roundTrip * 7 + (now - fragment.sentAt)) / 8;
++				}
++			}
++		}
++
++		// Later ones arrived, so what is still missing from before them got lost. No need to wait for the timeout.
++		for (auto& fragment : m_out)
++		{
++			auto offset = fragment.seq - next;
++
++			if (offset > 31 || (offset > 0 && !(mask >> offset)))
++			{
++				break;
++			}
++
++			if (mask && !fragment.acked && fragment.sent && now - fragment.sentAt > m_roundTrip + m_roundTrip / 4 + 10)
++			{
++				fragment.sentAt = now - 100000;
++			}
++		}
++
++		while (!m_out.empty() && m_out.front().acked)
++		{
++			m_out.pop_front();
++		}
++	}
++
++	void GetAck(uint32_t& next, uint32_t& mask) const
++	{
++		next = m_expected;
++		mask = 0;
++
++		for (auto& early : m_early)
++		{
++			auto offset = early.first - m_expected;
++			if (offset >= 1 && offset <= 32) mask |= 1u << (offset - 1);
++		}
++	}
++
++	// False when the other side misbehaves
++	bool OnData(uint32_t seq, uint8_t last, const uint8_t* data, size_t size, std::vector<Message>& messages)
++	{
++		// Repeated, or further ahead than the window allows
++		if ((int32_t)(seq - m_expected) < 0 || seq - m_expected > Window)
++		{
++			return true;
++		}
++
++		Fragment fragment;
++		fragment.last = last;
++		fragment.data.assign(data, data + size);
++		m_early.emplace(seq, std::move(fragment));
++
++		for (auto it = m_early.find(m_expected); it != m_early.end(); it = m_early.find(m_expected))
++		{
++			m_partial.insert(m_partial.end(), it->second.data.begin(), it->second.data.end());
++
++			if (m_partial.size() > MaxMessage)
++			{
++				return false;
++			}
++
++			if (it->second.last)
++			{
++				messages.push_back(std::move(m_partial));
++				m_partial.clear();
++			}
++
++			m_early.erase(it);
++			m_expected++;
++		}
++
++		return true;
++	}
++};
+diff --git a/src/coop/Net.cpp b/src/coop/Net.cpp
+new file mode 100644
+index 0000000..865b2c3
+--- /dev/null
++++ b/src/coop/Net.cpp
+@@ -0,0 +1,1219 @@
++#ifdef _WIN32
++#include <winsock2.h>
++#include <ws2tcpip.h>
++#include <windows.h>
++typedef int socklen_t;
++#ifndef SIO_UDP_CONNRESET
++#define SIO_UDP_CONNRESET _WSAIOW(IOC_VENDOR, 12)
++#endif
++#else
++#include <arpa/inet.h>
++#include <fcntl.h>
++#include <netdb.h>
++#include <netinet/in.h>
++#include <sys/select.h>
++#include <sys/socket.h>
++#include <unistd.h>
++#define closesocket close
++#define INVALID_SOCKET (-1)
++#endif
++
++#include <chrono>
++#include <cmath>
++#include <cstring>
++#include <random>
++
++#include "Net.h"
++
++static constexpr uintptr_t NoSocket = ~(uintptr_t)0;
++static constexpr uint32_t Magic = 0x43415254; // TRAC
++static constexpr uint8_t Version = 5;
++
++// Ten playable ones and the creatures
++static constexpr uint8_t CharacterCount = 27;
++
++static constexpr uint32_t SendInterval = 33;
++static constexpr uint32_t JoinInterval = 500;
++static constexpr uint32_t JoinTimeout = 10000;
++static constexpr uint32_t PeerTimeout = 10000;
++static constexpr uint32_t HistoryLength = 2000;
++
++enum PacketType : uint8_t
++{
++	PACKET_JOIN,
++	PACKET_WELCOME,
++	PACKET_REJECT,
++	PACKET_STATE,
++	PACKET_SNAPSHOT,
++	PACKET_LEAVE,
++	PACKET_DATA,
++	PACKET_ACK,
++	PACKET_ENEMIES
++};
++
++#pragma pack(push, 1)
++struct Header
++{
++	uint32_t magic;
++	uint8_t version;
++	uint8_t type;
++};
++
++struct JoinPacket { Header header; uint32_t nonce; char name[Net::NameLength]; };
++struct WelcomePacket { Header header; uint32_t nonce; uint32_t token; uint8_t id; };
++struct RejectPacket { Header header; uint32_t nonce; uint8_t reason; };
++struct StatePacket { Header header; uint32_t token; PlayerState state; };
++struct LeavePacket { Header header; uint32_t token; };
++
++struct AckPacket { Header header; uint32_t token; uint32_t next; uint32_t mask; };
++
++struct DataPacket
++{
++	Header header;
++	uint32_t token;
++	uint32_t seq;
++	uint8_t last;
++	uint8_t data[Link::FragmentSize];
++};
++
++struct EnemiesPacket
++{
++	Header header;
++	uint32_t token;
++	uint8_t owner;
++	uint32_t time;
++	uint8_t count;
++	EnemyState enemies[Net::MaxEnemies];
++};
++
++struct SnapshotEntry
++{
++	uint8_t id;
++	uint32_t session;
++	uint8_t hasState;
++	char name[Net::NameLength];
++	PlayerState state;
++};
++
++struct SnapshotPacket
++{
++	Header header;
++	uint32_t token;
++	uint8_t tether;
++	float tetherDistance;
++	uint8_t count;
++	SnapshotEntry entries[Net::MaxPlayers];
++};
++#pragma pack(pop)
++
++static constexpr int SnapshotBase = sizeof(SnapshotPacket) - sizeof(SnapshotEntry) * Net::MaxPlayers;
++
++static constexpr int DataBase = sizeof(DataPacket) - Link::FragmentSize;
++static constexpr int EnemiesBase = sizeof(EnemiesPacket) - sizeof(EnemyState) * Net::MaxEnemies;
++
++static_assert(sizeof(SnapshotPacket) < 1200, "has to fit in one datagram");
++static_assert(sizeof(DataPacket) < 1200, "has to fit in one datagram");
++static_assert(sizeof(EnemiesPacket) < 1200, "has to fit in one datagram");
++
++// Waiting to be read by the game, which stops reading during loading screens
++static constexpr size_t MaxEvents = 2000;
++static constexpr size_t MaxUpdates = 100;
++
++static Header MakeHeader(PacketType type)
++{
++	return { Magic, Version, type };
++}
++
++static uint32_t RandomId()
++{
++	static std::mutex mutex;
++	static std::mt19937 random(std::random_device{}() ^ (uint32_t)std::chrono::steady_clock::now().time_since_epoch().count());
++
++	std::lock_guard<std::mutex> lock(mutex);
++	return random() | 1;
++}
++
++static void CleanText(char* text, int size)
++{
++	text[size - 1] = 0;
++
++	for (int i = 0; i < size && text[i]; i++)
++	{
++		if (text[i] < 32 || text[i] > 126)
++		{
++			text[i] = '?';
++		}
++	}
++}
++
++static void CopyName(char* destination, const char* source)
++{
++	memset(destination, 0, Net::NameLength);
++	strncpy(destination, source, Net::NameLength - 1);
++	CleanText(destination, Net::NameLength);
++}
++
++// Nothing from the network reaches the game before passing here
++static bool CleanState(PlayerState& state)
++{
++	for (int i = 0; i < 3; i++)
++	{
++		if (!std::isfinite(state.position[i]) || std::fabs(state.position[i]) > 1e6f ||
++			!std::isfinite(state.safePosition[i]) || std::fabs(state.safePosition[i]) > 1e6f ||
++			!std::isfinite(state.rotation[i]) || std::fabs(state.rotation[i]) > 1000.f)
++		{
++			return false;
++		}
++	}
++
++	if (!std::isfinite(state.animTime) || std::fabs(state.animTime) > 1e7f || state.anim < 0 || state.unit < 0 || state.unit > 0x7FFF)
++	{
++		return false;
++	}
++
++	CleanText(state.area, sizeof(state.area));
++
++	// Numbers from Characters, which isn't part of the network code
++	if (state.character >= CharacterCount)
++	{
++		state.character = 0;
++	}
++
++	return true;
++}
++
++static bool CleanEnemy(const EnemyState& enemy)
++{
++	for (int i = 0; i < 3; i++)
++	{
++		if (!std::isfinite(enemy.position[i]) || std::fabs(enemy.position[i]) > 1e6f ||
++			!std::isfinite(enemy.rotation[i]) || std::fabs(enemy.rotation[i]) > 1000.f)
++		{
++			return false;
++		}
++	}
++
++	return std::isfinite(enemy.animTime) && std::fabs(enemy.animTime) <= 1e7f && std::isfinite(enemy.health) &&
++		std::fabs(enemy.health) <= 1e6f && enemy.anim >= 0 && enemy.unit >= 0 && enemy.id > 0;
++}
++
++uint32_t Net::Now()
++{
++	return (uint32_t)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
++}
++
++Net::Net() : m_socket(NoSocket)
++{
++}
++
++Net::~Net()
++{
++	Leave();
++}
++
++bool Net::Open(uint16_t port)
++{
++#ifdef _WIN32
++	static bool started = false;
++
++	if (!started)
++	{
++		WSADATA data;
++		started = WSAStartup(MAKEWORD(2, 2), &data) == 0;
++	}
++#endif
++
++	auto handle = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
++
++	if (handle == INVALID_SOCKET)
++	{
++		m_error = "Could not open a socket";
++		return false;
++	}
++
++	sockaddr_in address = {};
++	address.sin_family = AF_INET;
++	address.sin_addr.s_addr = htonl(INADDR_ANY);
++	address.sin_port = htons(port);
++
++	if (bind(handle, (sockaddr*)&address, sizeof(address)) != 0)
++	{
++		closesocket(handle);
++		m_error = "Port is already in use";
++		return false;
++	}
++
++#ifdef _WIN32
++	u_long nonBlocking = 1;
++	ioctlsocket(handle, FIONBIO, &nonBlocking);
++
++	// Otherwise a player who left makes receiving fail for everybody
++	BOOL reset = FALSE;
++	DWORD returned = 0;
++	WSAIoctl(handle, SIO_UDP_CONNRESET, &reset, sizeof(reset), NULL, 0, &returned, NULL, NULL);
++#else
++	fcntl(handle, F_SETFL, O_NONBLOCK);
++#endif
++
++	m_socket = (uintptr_t)handle;
++
++	return true;
++}
++
++void Net::Close()
++{
++	if (m_socket != NoSocket)
++	{
++		closesocket(m_socket);
++		m_socket = NoSocket;
++	}
++}
++
++bool Net::Host(uint16_t port, const char* name, const SessionSettings& settings)
++{
++	Leave();
++
++	std::lock_guard<std::mutex> lock(m_mutex);
++
++	if (!Open(port))
++	{
++		m_status = Status::Failed;
++		return false;
++	}
++
++	m_error.clear();
++	CopyName(m_name, name);
++	m_settings = settings;
++	m_localSession = RandomId();
++	m_localId = 0;
++	m_status = Status::Hosting;
++	m_running = true;
++	m_thread = std::thread(&Net::Run, this);
++
++	return true;
++}
++
++bool Net::Join(const char* address, uint16_t port, const char* name)
++{
++	Leave();
++
++	std::lock_guard<std::mutex> lock(m_mutex);
++
++	if (!Open(0))
++	{
++		m_status = Status::Failed;
++		return false;
++	}
++
++	addrinfo hints = {};
++	hints.ai_family = AF_INET;
++	hints.ai_socktype = SOCK_DGRAM;
++	addrinfo* result = nullptr;
++
++	if (getaddrinfo(address, nullptr, &hints, &result) != 0 || !result)
++	{
++		Close();
++		m_error = "Address not found";
++		m_status = Status::Failed;
++		return false;
++	}
++
++	m_hostAddress = ((sockaddr_in*)result->ai_addr)->sin_addr.s_addr;
++	m_hostPort = htons(port);
++	freeaddrinfo(result);
++
++	m_error.clear();
++	CopyName(m_name, name);
++	m_nonce = RandomId();
++	m_started = Now();
++	m_status = Status::Joining;
++	m_running = true;
++	m_thread = std::thread(&Net::Run, this);
++
++	return true;
++}
++
++void Net::Leave()
++{
++	m_running = false;
++
++	if (m_thread.joinable())
++	{
++		m_thread.join();
++	}
++
++	std::lock_guard<std::mutex> lock(m_mutex);
++
++	// Say goodbye, a few times since packets can get lost
++	for (int i = 0; i < 3 && m_socket != NoSocket; i++)
++	{
++		if (m_status == Status::Joined)
++		{
++			LeavePacket packet = { MakeHeader(PACKET_LEAVE), m_token };
++			SendTo(&packet, sizeof(packet), m_hostAddress, m_hostPort);
++		}
++
++		for (auto& peer : m_peers)
++		{
++			if (peer.used)
++			{
++				LeavePacket packet = { MakeHeader(PACKET_LEAVE), peer.token };
++				SendTo(&packet, sizeof(packet), peer.address, peer.port);
++			}
++		}
++	}
++
++	Close();
++
++	for (int i = 0; i < MaxPlayers; i++)
++	{
++		Drop(i);
++	}
++
++	m_link = {};
++	m_events.clear();
++	m_enemies.clear();
++	m_hasLocal = false;
++	m_localId = -1;
++	m_status = Status::Offline;
++}
++
++void Net::Fail(const char* error)
++{
++	for (int i = 0; i < MaxPlayers; i++)
++	{
++		Drop(i);
++	}
++
++	m_link = {};
++	m_events.clear();
++	m_enemies.clear();
++	m_error = error;
++	m_localId = -1;
++	m_status = Status::Failed;
++	m_running = false;
++}
++
++void Net::Drop(int id)
++{
++	m_players[id] = {};
++	m_peers[id] = {};
++}
++
++void Net::SetLocalState(const PlayerState& state)
++{
++	std::lock_guard<std::mutex> lock(m_mutex);
++
++	m_local = state;
++	m_hasLocal = true;
++}
++
++void Net::SetSettings(const SessionSettings& settings)
++{
++	std::lock_guard<std::mutex> lock(m_mutex);
++
++	if (m_status != Status::Joined)
++	{
++		m_settings = settings;
++	}
++}
++
++SessionSettings Net::GetSettings() const
++{
++	std::lock_guard<std::mutex> lock(m_mutex);
++	return m_settings;
++}
++
++std::string Net::GetError() const
++{
++	std::lock_guard<std::mutex> lock(m_mutex);
++	return m_error;
++}
++
++bool Net::GetPlayer(int id, char* name, uint32_t* session) const
++{
++	std::lock_guard<std::mutex> lock(m_mutex);
++	auto& player = m_players[id];
++
++	if (!player.active)
++	{
++		return false;
++	}
++
++	memcpy(name, player.name, NameLength);
++	*session = player.session;
++
++	return true;
++}
++
++bool Net::GetLatest(int id, PlayerState& state) const
++{
++	std::lock_guard<std::mutex> lock(m_mutex);
++	auto& player = m_players[id];
++
++	if (!player.active || player.states.empty())
++	{
++		return false;
++	}
++
++	state = player.states.back();
++
++	return true;
++}
++
++bool Net::GetSmoothed(int id, uint32_t delay, PlayerState& state) const
++{
++	std::lock_guard<std::mutex> lock(m_mutex);
++	auto& player = m_players[id];
++
++	if (!player.active || player.states.empty())
++	{
++		return false;
++	}
++
++	auto& states = player.states;
++	auto time = (uint32_t)(Now() - player.clockOffset - delay);
++
++	for (auto i = states.size(); i-- > 0;)
++	{
++		auto& a = states[i];
++
++		if ((int32_t)(time - a.time) < 0)
++		{
++			continue;
++		}
++
++		state = a;
++
++		if (i + 1 < states.size())
++		{
++			auto& b = states[i + 1];
++			auto t = (float)(time - a.time) / (b.time - a.time);
++			auto distance = 0.f;
++
++			for (int axis = 0; axis < 3; axis++)
++			{
++				distance += (b.position[axis] - a.position[axis]) * (b.position[axis] - a.position[axis]);
++			}
++
++			// Smooth between two packets, unless the player teleported
++			if (distance < 1000.f * 1000.f)
++			{
++				for (int axis = 0; axis < 3; axis++)
++				{
++					state.position[axis] += (b.position[axis] - a.position[axis]) * t;
++
++					// Turn the short way round
++					state.rotation[axis] += std::remainder(b.rotation[axis] - a.rotation[axis], 6.2831853f) * t;
++				}
++			}
++		}
++
++		return true;
++	}
++
++	state = states.front();
++
++	return true;
++}
++
++void Net::Push(Player& player, const PlayerState& state)
++{
++	auto& states = player.states;
++
++	// Old or repeated
++	if (!states.empty() && (int32_t)(state.time - states.back().time) <= 0)
++	{
++		return;
++	}
++
++	auto offset = (int64_t)(int32_t)(Now() - state.time);
++
++	if (states.empty() || offset < player.clockOffset)
++	{
++		player.clockOffset = offset;
++	}
++	else
++	{
++		// Slowly follow clocks which don't run equally fast
++		player.clockOffset += (offset - player.clockOffset) / 200;
++	}
++
++	states.push_back(state);
++
++	while (states.size() > 2 && states.back().time - states.front().time > HistoryLength)
++	{
++		states.pop_front();
++	}
++}
++
++void Net::SendTo(const void* data, int size, uint32_t address, uint16_t port)
++{
++	sockaddr_in to = {};
++	to.sin_family = AF_INET;
++	to.sin_addr.s_addr = address;
++	to.sin_port = port;
++
++	sendto(m_socket, (const char*)data, size, 0, (sockaddr*)&to, sizeof(to));
++}
++
++void Net::Run()
++{
++	uint32_t lastSend = 0;
++
++	while (m_running)
++	{
++		// Wait for data, at most until it's time to send again
++		fd_set set;
++		FD_ZERO(&set);
++		FD_SET(m_socket, &set);
++		timeval timeout = { 0, 5000 };
++		select((int)m_socket + 1, &set, nullptr, nullptr, &timeout);
++
++		std::lock_guard<std::mutex> lock(m_mutex);
++		Receive();
++
++		auto now = Now();
++		auto interval = m_status == Status::Joining ? JoinInterval : SendInterval;
++
++		if (m_running && now - lastSend >= interval)
++		{
++			lastSend = now;
++			SendAll();
++		}
++
++		if (m_running)
++		{
++			PumpLinks();
++		}
++	}
++}
++
++void Net::Receive()
++{
++	uint8_t data[1500];
++
++	// Limited, so a flood can't keep the lock forever
++	for (int i = 0; i < 200 && m_running; i++)
++	{
++		sockaddr_in from = {};
++		socklen_t length = sizeof(from);
++		auto size = (int)recvfrom(m_socket, (char*)data, sizeof(data), 0, (sockaddr*)&from, &length);
++
++		if (size < 0)
++		{
++			break;
++		}
++
++		if (size < (int)sizeof(Header))
++		{
++			continue;
++		}
++
++		auto header = (const Header*)data;
++
++		if (header->magic != Magic)
++		{
++			continue;
++		}
++
++		if (m_status == Status::Hosting)
++		{
++			HandleHost(data, size, from);
++		}
++		else
++		{
++			HandleClient(data, size, from);
++		}
++	}
++
++	auto now = Now();
++
++	if (m_status == Status::Hosting)
++	{
++		for (int id = 1; id < MaxPlayers; id++)
++		{
++			if (m_peers[id].used && now - m_peers[id].lastHeard > PeerTimeout)
++			{
++				Drop(id);
++			}
++		}
++	}
++	else if (m_status == Status::Joining && now - m_started > JoinTimeout)
++	{
++		Fail("No answer from the host");
++	}
++	else if (m_status == Status::Joined && now - m_lastHeard > PeerTimeout)
++	{
++		Fail("Lost the connection to the host");
++	}
++}
++
++void Net::HandleHost(const uint8_t* data, int size, const sockaddr_in& from)
++{
++	auto header = (const Header*)data;
++	auto address = (uint32_t)from.sin_addr.s_addr;
++	auto id = -1;
++
++	for (int i = 1; i < MaxPlayers; i++)
++	{
++		if (m_peers[i].used && m_peers[i].address == address && m_peers[i].port == from.sin_port)
++		{
++			id = i;
++		}
++	}
++
++	if (header->type == PACKET_JOIN && size >= (int)(sizeof(Header) + sizeof(uint32_t)))
++	{
++		uint32_t nonce;
++		memcpy(&nonce, data + sizeof(Header), sizeof(nonce));
++
++		if (header->version != Version)
++		{
++			RejectPacket packet = { MakeHeader(PACKET_REJECT), nonce, 1 };
++			SendTo(&packet, sizeof(packet), address, from.sin_port);
++			return;
++		}
++
++		if (size != sizeof(JoinPacket))
++		{
++			return;
++		}
++
++		// Same address with another nonce restarted the game
++		if (id != -1 && m_peers[id].nonce != nonce)
++		{
++			Drop(id);
++			id = -1;
++		}
++
++		for (int i = 1; i < MaxPlayers && id == -1; i++)
++		{
++			if (!m_peers[i].used)
++			{
++				id = i;
++				m_peers[i] = { true, address, from.sin_port, nonce, RandomId(), Now(), {} };
++				m_players[i] = {};
++				m_players[i].active = true;
++				m_players[i].session = RandomId();
++				CopyName(m_players[i].name, ((const JoinPacket*)data)->name);
++			}
++		}
++
++		if (id == -1)
++		{
++			RejectPacket packet = { MakeHeader(PACKET_REJECT), nonce, 0 };
++			SendTo(&packet, sizeof(packet), address, from.sin_port);
++			return;
++		}
++
++		WelcomePacket packet = { MakeHeader(PACKET_WELCOME), nonce, m_peers[id].token, (uint8_t)id };
++		SendTo(&packet, sizeof(packet), address, from.sin_port);
++		return;
++	}
++
++	if (id == -1 || header->version != Version)
++	{
++		return;
++	}
++
++	if (header->type == PACKET_STATE && size == sizeof(StatePacket))
++	{
++		StatePacket packet;
++		memcpy(&packet, data, sizeof(packet));
++
++		if (packet.token == m_peers[id].token)
++		{
++			m_peers[id].lastHeard = Now();
++
++			// Unit 0 without area is sent before the player is in a level
++			if (CleanState(packet.state) && packet.state.time != 0)
++			{
++				Push(m_players[id], packet.state);
++			}
++		}
++	}
++	else if (header->type == PACKET_LEAVE && size == sizeof(LeavePacket))
++	{
++		LeavePacket packet;
++		memcpy(&packet, data, sizeof(packet));
++
++		if (packet.token == m_peers[id].token)
++		{
++			Drop(id);
++		}
++	}
++	else if (header->type == PACKET_DATA || header->type == PACKET_ACK)
++	{
++		if (!HandleLink(m_peers[id].link, id, m_peers[id].token, data, size))
++		{
++			Drop(id);
++			return;
++		}
++
++		if (header->type == PACKET_DATA)
++		{
++			SendAck(m_peers[id].link, m_peers[id].token, address, from.sin_port);
++		}
++	}
++	else if (header->type == PACKET_ENEMIES && size >= EnemiesBase && size <= (int)sizeof(EnemiesPacket))
++	{
++		EnemiesPacket packet = {};
++		memcpy(&packet, data, size);
++
++		if (packet.token != m_peers[id].token || packet.count > MaxEnemies || size != EnemiesBase + packet.count * (int)sizeof(EnemyState))
++		{
++			return;
++		}
++
++		packet.owner = (uint8_t)id;
++
++		for (int i = 1; i < MaxPlayers; i++)
++		{
++			if (i != id && m_peers[i].used)
++			{
++				packet.token = m_peers[i].token;
++				SendTo(&packet, size, m_peers[i].address, m_peers[i].port);
++			}
++		}
++
++		HandleEnemies(id, data, size);
++	}
++}
++
++void Net::HandleClient(const uint8_t* data, int size, const sockaddr_in& from)
++{
++	// Only listen to the host
++	if (from.sin_addr.s_addr != m_hostAddress || from.sin_port != m_hostPort)
++	{
++		return;
++	}
++
++	auto header = (const Header*)data;
++
++	if (m_status == Status::Joining)
++	{
++		if (header->type == PACKET_WELCOME && size == sizeof(WelcomePacket))
++		{
++			WelcomePacket packet;
++			memcpy(&packet, data, sizeof(packet));
++
++			if (packet.nonce == m_nonce && packet.id > 0 && packet.id < MaxPlayers)
++			{
++				m_token = packet.token;
++				m_localId = packet.id;
++				m_lastHeard = Now();
++				m_status = Status::Joined;
++			}
++		}
++		else if (header->type == PACKET_REJECT && size == sizeof(RejectPacket))
++		{
++			RejectPacket packet;
++			memcpy(&packet, data, sizeof(packet));
++
++			if (packet.nonce == m_nonce)
++			{
++				Fail(packet.reason == 0 ? "Game is full" : "Host has another mod version");
++			}
++		}
++
++		return;
++	}
++
++	if (m_status != Status::Joined || header->version != Version)
++	{
++		return;
++	}
++
++	if (header->type == PACKET_LEAVE && size == sizeof(LeavePacket))
++	{
++		LeavePacket packet;
++		memcpy(&packet, data, sizeof(packet));
++
++		if (packet.token == m_token)
++		{
++			Fail("Host closed the game");
++		}
++	}
++	else if (header->type == PACKET_DATA || header->type == PACKET_ACK)
++	{
++		if (!HandleLink(m_link, 0, m_token, data, size))
++		{
++			Fail("Host sent bad data");
++			return;
++		}
++
++		if (header->type == PACKET_DATA)
++		{
++			SendAck(m_link, m_token, m_hostAddress, m_hostPort);
++		}
++	}
++	else if (header->type == PACKET_ENEMIES && size >= EnemiesBase && size <= (int)sizeof(EnemiesPacket))
++	{
++		EnemiesPacket packet = {};
++		memcpy(&packet, data, size);
++
++		if (packet.token == m_token && packet.owner < MaxPlayers && packet.owner != m_localId)
++		{
++			HandleEnemies(packet.owner, data, size);
++		}
++	}
++	else if (header->type == PACKET_SNAPSHOT && size >= SnapshotBase && size <= (int)sizeof(SnapshotPacket))
++	{
++		SnapshotPacket packet = {};
++		memcpy(&packet, data, size);
++
++		if (packet.token != m_token || packet.count > MaxPlayers || size != SnapshotBase + packet.count * (int)sizeof(SnapshotEntry))
++		{
++			return;
++		}
++
++		m_lastHeard = Now();
++		m_settings.tether = packet.tether;
++
++		if (std::isfinite(packet.tetherDistance))
++		{
++			m_settings.tetherDistance = std::fmin(std::fmax(packet.tetherDistance, 1000.f), 50000.f);
++		}
++
++		bool present[MaxPlayers] = {};
++
++		for (int i = 0; i < packet.count; i++)
++		{
++			auto& entry = packet.entries[i];
++
++			if (entry.id >= MaxPlayers || entry.id == m_localId)
++			{
++				continue;
++			}
++
++			present[entry.id] = true;
++			auto& player = m_players[entry.id];
++
++			if (!player.active || player.session != entry.session)
++			{
++				player = {};
++				player.active = true;
++				player.session = entry.session;
++			}
++
++			CopyName(player.name, std::string(entry.name, strnlen(entry.name, NameLength)).c_str());
++
++			if (entry.hasState && CleanState(entry.state))
++			{
++				Push(player, entry.state);
++			}
++		}
++
++		for (int i = 0; i < MaxPlayers; i++)
++		{
++			if (!present[i])
++			{
++				m_players[i] = {};
++			}
++		}
++	}
++}
++
++void Net::SendAll()
++{
++	if (m_status == Status::Joining)
++	{
++		JoinPacket packet = { MakeHeader(PACKET_JOIN), m_nonce, {} };
++		memcpy(packet.name, m_name, NameLength);
++		SendTo(&packet, sizeof(packet), m_hostAddress, m_hostPort);
++	}
++	else if (m_status == Status::Joined)
++	{
++		// Sent without a player too, it keeps the connection open
++		StatePacket packet = { MakeHeader(PACKET_STATE), m_token, m_local };
++		packet.state.time = m_hasLocal ? m_local.time : 0;
++		SendTo(&packet, sizeof(packet), m_hostAddress, m_hostPort);
++	}
++	else if (m_status == Status::Hosting)
++	{
++		SnapshotPacket packet = {};
++		packet.header = MakeHeader(PACKET_SNAPSHOT);
++		packet.tether = m_settings.tether;
++		packet.tetherDistance = m_settings.tetherDistance;
++
++		for (int id = 0; id < MaxPlayers; id++)
++		{
++			auto& player = m_players[id];
++
++			if (id != 0 && !player.active)
++			{
++				continue;
++			}
++
++			auto& entry = packet.entries[packet.count++];
++			entry.id = id;
++			entry.session = id == 0 ? m_localSession : player.session;
++			entry.hasState = id == 0 ? m_hasLocal : !player.states.empty();
++			memcpy(entry.name, id == 0 ? m_name : player.name, NameLength);
++
++			if (entry.hasState)
++			{
++				entry.state = id == 0 ? m_local : player.states.back();
++			}
++		}
++
++		for (auto& peer : m_peers)
++		{
++			if (peer.used)
++			{
++				packet.token = peer.token;
++				SendTo(&packet, SnapshotBase + packet.count * sizeof(SnapshotEntry), peer.address, peer.port);
++			}
++		}
++	}
++}
++
++void Net::PumpLinks()
++{
++	auto now = Now();
++
++	auto pump = [&](Link& link, uint32_t token, uint32_t address, uint16_t port)
++	{
++		link.Pump(now, [&](uint32_t seq, uint8_t last, const Link::Message& data)
++		{
++			DataPacket packet = { MakeHeader(PACKET_DATA), token, seq, last, {} };
++			memcpy(packet.data, data.data(), data.size());
++			SendTo(&packet, DataBase + (int)data.size(), address, port);
++		});
++	};
++
++	if (m_status == Status::Joined)
++	{
++		pump(m_link, m_token, m_hostAddress, m_hostPort);
++	}
++	else if (m_status == Status::Hosting)
++	{
++		for (auto& peer : m_peers)
++		{
++			if (peer.used)
++			{
++				pump(peer.link, peer.token, peer.address, peer.port);
++			}
++		}
++	}
++}
++
++void Net::SendAck(const Link& link, uint32_t token, uint32_t address, uint16_t port)
++{
++	uint32_t next, mask;
++	link.GetAck(next, mask);
++	AckPacket packet = { MakeHeader(PACKET_ACK), token, next, mask };
++	SendTo(&packet, sizeof(packet), address, port);
++}
++
++bool Net::HandleLink(Link& link, int from, uint32_t token, const uint8_t* data, int size)
++{
++	auto header = (const Header*)data;
++
++	if (header->type == PACKET_ACK)
++	{
++		AckPacket packet;
++
++		if (size == sizeof(packet))
++		{
++			memcpy(&packet, data, sizeof(packet));
++
++			if (packet.token == token)
++			{
++				link.OnAck(Now(), packet.next, packet.mask);
++			}
++		}
++
++		return true;
++	}
++
++	DataPacket packet;
++
++	if (size <= DataBase || size > (int)sizeof(packet))
++	{
++		return true;
++	}
++
++	memcpy(&packet, data, size);
++
++	if (packet.token != token)
++	{
++		return true;
++	}
++
++	std::vector<Link::Message> messages;
++	auto good = link.OnData(packet.seq, packet.last, packet.data, size - DataBase, messages);
++
++	for (auto& message : messages)
++	{
++		Deliver(from, message);
++	}
++
++	return good;
++}
++
++// Messages start with the sender, the target and the type
++void Net::Deliver(int from, const Link::Message& message)
++{
++	if (message.size() < 3)
++	{
++		return;
++	}
++
++	auto target = message[1];
++
++	if (m_status == Status::Hosting)
++	{
++		// Pass on, with the sender we know it came from instead of the one it claims
++		for (int i = 1; i < MaxPlayers; i++)
++		{
++			if (i != from && m_peers[i].used && (target == Everybody || target == i))
++			{
++				auto copy = message;
++				copy[0] = (uint8_t)from;
++				m_peers[i].link.Queue(copy);
++			}
++		}
++
++		if (target != Everybody && target != 0)
++		{
++			return;
++		}
++	}
++	else
++	{
++		from = message[0];
++
++		if (from >= MaxPlayers || from == m_localId)
++		{
++			return;
++		}
++	}
++
++	if (m_events.size() < MaxEvents)
++	{
++		m_events.push_back({ from, message[2], { message.begin() + 3, message.end() } });
++	}
++}
++
++void Net::SendEvent(int target, uint8_t type, const void* data, size_t size)
++{
++	std::lock_guard<std::mutex> lock(m_mutex);
++
++	Link::Message message = { (uint8_t)m_localId, (uint8_t)target, type };
++	message.insert(message.end(), (const uint8_t*)data, (const uint8_t*)data + size);
++
++	if (m_status == Status::Joined)
++	{
++		m_link.Queue(message);
++	}
++	else if (m_status == Status::Hosting)
++	{
++		for (int i = 1; i < MaxPlayers; i++)
++		{
++			if (m_peers[i].used && (target == Everybody || target == i))
++			{
++				m_peers[i].link.Queue(message);
++			}
++		}
++	}
++}
++
++bool Net::PollEvent(NetEvent& event)
++{
++	std::lock_guard<std::mutex> lock(m_mutex);
++
++	if (m_events.empty())
++	{
++		return false;
++	}
++
++	event = std::move(m_events.front());
++	m_events.pop_front();
++
++	return true;
++}
++
++void Net::HandleEnemies(int owner, const uint8_t* data, int size)
++{
++	EnemiesPacket packet = {};
++	memcpy(&packet, data, size);
++	auto& player = m_players[owner];
++
++	if (packet.count > MaxEnemies || size != EnemiesBase + packet.count * (int)sizeof(EnemyState) || !player.active || player.states.empty())
++	{
++		return;
++	}
++
++	EnemyUpdate update;
++	update.owner = owner;
++	update.time = (uint32_t)(packet.time + player.clockOffset);
++
++	for (int i = 0; i < packet.count; i++)
++	{
++		if (CleanEnemy(packet.enemies[i]))
++		{
++			update.enemies.push_back(packet.enemies[i]);
++		}
++	}
++
++	if (m_enemies.size() >= MaxUpdates)
++	{
++		m_enemies.pop_front();
++	}
++
++	m_enemies.push_back(std::move(update));
++}
++
++void Net::SendEnemies(const EnemyState* enemies, int count)
++{
++	std::lock_guard<std::mutex> lock(m_mutex);
++
++	if (m_status != Status::Joined && m_status != Status::Hosting)
++	{
++		return;
++	}
++
++	for (int start = 0; start < count; start += MaxEnemies)
++	{
++		EnemiesPacket packet = {};
++		packet.header = MakeHeader(PACKET_ENEMIES);
++		packet.owner = (uint8_t)m_localId;
++		packet.time = Now();
++		packet.count = (uint8_t)(count - start < MaxEnemies ? count - start : MaxEnemies);
++		memcpy(packet.enemies, enemies + start, packet.count * sizeof(EnemyState));
++		auto size = EnemiesBase + packet.count * (int)sizeof(EnemyState);
++
++		if (m_status == Status::Joined)
++		{
++			packet.token = m_token;
++			SendTo(&packet, size, m_hostAddress, m_hostPort);
++			continue;
++		}
++
++		for (auto& peer : m_peers)
++		{
++			if (peer.used)
++			{
++				packet.token = peer.token;
++				SendTo(&packet, size, peer.address, peer.port);
++			}
++		}
++	}
++}
++
++bool Net::PollEnemies(EnemyUpdate& update)
++{
++	std::lock_guard<std::mutex> lock(m_mutex);
++
++	if (m_enemies.empty())
++	{
++		return false;
++	}
++
++	update = std::move(m_enemies.front());
++	m_enemies.pop_front();
++
++	return true;
++}
+diff --git a/src/coop/Net.h b/src/coop/Net.h
+new file mode 100644
+index 0000000..8abeef4
+--- /dev/null
++++ b/src/coop/Net.h
+@@ -0,0 +1,156 @@
++#pragma once
++
++#include <atomic>
++#include <deque>
++#include <mutex>
++#include <string>
++#include <thread>
++#include <vector>
++
++#include "Link.h"
++#include "PlayerState.h"
++
++struct sockaddr_in;
++
++struct SessionSettings
++{
++	uint8_t tether = 1;
++	float tetherDistance = 6000.f;
++};
++
++// Something which happened once and may not get lost
++struct NetEvent
++{
++	int from = -1;
++	uint8_t type = 0;
++	std::vector<uint8_t> data;
++};
++
++// Enemies run by one player at one moment
++struct EnemyUpdate
++{
++	int owner = -1;
++	uint32_t time = 0;	// On our own clock
++	std::vector<EnemyState> enemies;
++};
++
++// Host and client over UDP. The host is player 0 and passes everybody's latest state on to everybody.
++// All socket work happens on its own thread so connections survive loading screens.
++class Net
++{
++public:
++	static constexpr int MaxPlayers = 4;
++	static constexpr int NameLength = 16;
++	static constexpr uint16_t DefaultPort = 27777;
++	static constexpr int Everybody = 0xFF;
++	static constexpr int MaxEnemies = 24;	// In one packet
++
++	enum class Status
++	{
++		Offline,
++		Hosting,
++		Joining,
++		Joined,
++		Failed
++	};
++
++	struct Player
++	{
++		bool active = false;
++		uint32_t session = 0;	// Changes when somebody else takes the slot
++		char name[NameLength] = {};
++		std::deque<PlayerState> states;	// Oldest first, stamped with the sender's clock
++		int64_t clockOffset = 0;		// Our clock minus the sender's clock, for the quickest packet seen
++	};
++
++	Net();
++	~Net();
++	Net(const Net&) = delete;
++
++	bool Host(uint16_t port, const char* name, const SessionSettings& settings);
++	bool Join(const char* address, uint16_t port, const char* name);
++	void Leave();
++
++	// Publishes our own state, the thread sends it
++	void SetLocalState(const PlayerState& state);
++	void SetSettings(const SessionSettings& settings);
++
++	Status GetStatus() const { return m_status; }
++	std::string GetError() const;
++	int GetLocalId() const { return m_localId; }
++	SessionSettings GetSettings() const;
++
++	bool GetPlayer(int id, char* name, uint32_t* session) const;
++
++	// Position of a player a moment ago, smoothed between two packets
++	bool GetSmoothed(int id, uint32_t delay, PlayerState& state) const;
++	bool GetLatest(int id, PlayerState& state) const;
++
++	// Arrives for certain and in order. The host passes on what is for others.
++	void SendEvent(int target, uint8_t type, const void* data, size_t size);
++	bool PollEvent(NetEvent& event);
++
++	// Only the latest matters, may get lost
++	void SendEnemies(const EnemyState* enemies, int count);
++	bool PollEnemies(EnemyUpdate& update);
++
++	static uint32_t Now();
++
++private:
++	struct Peer
++	{
++		bool used = false;
++		uint32_t address = 0;
++		uint16_t port = 0;
++		uint32_t nonce = 0;
++		uint32_t token = 0;
++		uint32_t lastHeard = 0;
++		Link link;
++	};
++
++	mutable std::mutex m_mutex;
++	std::thread m_thread;
++	std::atomic<bool> m_running{ false };
++	std::atomic<Status> m_status{ Status::Offline };
++	std::atomic<int> m_localId{ -1 };
++	std::string m_error;
++
++	uintptr_t m_socket;
++	char m_name[NameLength] = {};
++	SessionSettings m_settings;
++	PlayerState m_local = {};
++	bool m_hasLocal = false;
++	uint32_t m_localSession = 0;
++
++	Player m_players[MaxPlayers];
++	Peer m_peers[MaxPlayers];
++
++	std::deque<NetEvent> m_events;
++	std::deque<EnemyUpdate> m_enemies;
++
++	// Client side
++	Link m_link;
++	uint32_t m_hostAddress = 0;
++	uint16_t m_hostPort = 0;
++	uint32_t m_nonce = 0;
++	uint32_t m_token = 0;
++	uint32_t m_started = 0;
++	uint32_t m_lastHeard = 0;
++
++	bool Open(uint16_t port);
++	void Close();
++	void Run();
++	void Receive();
++	void Fail(const char* error);
++	void HandleHost(const uint8_t* data, int size, const sockaddr_in& from);
++	void HandleClient(const uint8_t* data, int size, const sockaddr_in& from);
++	void SendAll();
++	void PumpLinks();
++	bool HandleLink(Link& link, int from, uint32_t token, const uint8_t* data, int size);
++	void Deliver(int from, const Link::Message& message);
++	void HandleEnemies(int owner, const uint8_t* data, int size);
++	void SendAck(const Link& link, uint32_t token, uint32_t address, uint16_t port);
++	void SendTo(const void* data, int size, uint32_t address, uint16_t port);
++	void Drop(int id);
++	void Push(Player& player, const PlayerState& state);
++};
+diff --git a/src/coop/Pack.h b/src/coop/Pack.h
+new file mode 100644
+index 0000000..2a81c1d
+--- /dev/null
++++ b/src/coop/Pack.h
+@@ -0,0 +1,63 @@
++#pragma once
++
++#include <cstdint>
++#include <vector>
++
++// The save memory is mostly zeroes, so only runs of zeroes are packed.
++// Repeats of: number of zeroes (u16), number of plain bytes (u16), plain bytes.
++namespace Pack
++{
++	inline std::vector<uint8_t> Compress(const uint8_t* data, size_t size)
++	{
++		std::vector<uint8_t> out;
++		size_t i = 0;
++
++		auto put = [&](size_t value) { out.push_back((uint8_t)value); out.push_back((uint8_t)(value >> 8)); };
++
++		while (i < size)
++		{
++			auto zeroes = i;
++			while (zeroes < size && data[zeroes] == 0 && zeroes - i < 0xFFFF) zeroes++;
++
++			// Plain bytes last until four zeroes in a row
++			auto end = zeroes;
++			size_t run = 0;
++
++			while (end < size && end - zeroes < 0xFFFF)
++			{
++				run = data[end] == 0 ? run + 1 : 0;
++				end++;
++				if (run == 4) { end -= 4; break; }
++			}
++
++			put(zeroes - i);
++			put(end - zeroes);
++			out.insert(out.end(), data + zeroes, data + end);
++			i = end;
++		}
++
++		return out;
++	}
++
++	// False unless the data unpacks to exactly this size
++	inline bool Decompress(const uint8_t* data, size_t size, uint8_t* out, size_t outSize)
++	{
++		size_t in = 0, written = 0;
++
++		while (in < size)
++		{
++			if (size - in < 4) return false;
++
++			size_t zeroes = data[in] | data[in + 1] << 8;
++			size_t plain = data[in + 2] | data[in + 3] << 8;
++			in += 4;
++
++			if (zeroes + plain > outSize - written || plain > size - in) return false;
++
++			for (size_t i = 0; i < zeroes; i++) out[written++] = 0;
++			for (size_t i = 0; i < plain; i++) out[written++] = data[in++];
++		}
++
++		return written == outSize;
++	}
++}
+diff --git a/src/coop/PlayerState.h b/src/coop/PlayerState.h
+new file mode 100644
+index 0000000..a598070
+--- /dev/null
++++ b/src/coop/PlayerState.h
+@@ -0,0 +1,40 @@
++#pragma once
++
++#include <cstdint>
++
++// Everything another machine needs to draw a player
++#pragma pack(push, 1)
++struct PlayerState
++{
++	uint32_t time;
++	float position[3];
++	float rotation[3];
++	float safePosition[3];	// Last place the player stood on the ground
++	int32_t unit;
++	uint32_t drawGroups;
++	uint32_t drawGroupsParent;
++	int16_t anim;
++	float animTime;
++	uint8_t looping;
++	uint8_t paused;
++	uint8_t cine;	// Watching a cutscene
++	uint8_t character;	// See Characters
++	uint8_t attack;		// Goes up with every attack, for creatures
++	char area[20];
++};
++
++// An enemy as simulated by the player who currently runs it
++struct EnemyState
++{
++	int32_t id;			// Unique ID the level gives every placed object
++	uint16_t claim;		// Goes up whenever somebody takes the enemy over
++	int16_t unit;
++	float position[3];
++	float rotation[3];
++	int16_t anim;
++	float animTime;
++	uint8_t looping;
++	uint32_t drawGroups;
++	float health;
++};
++#pragma pack(pop)
+diff --git a/src/coop/Puppet.cpp b/src/coop/Puppet.cpp
+new file mode 100644
+index 0000000..db01c50
+--- /dev/null
++++ b/src/coop/Puppet.cpp
+@@ -0,0 +1,631 @@
++#include <MinHook.h>
++#include <cmath>
++#include <cstring>
++
++#include "Puppet.h"
++#include "Characters.h"
++#include "Net.h"
++#include "instance/Instances.h"
++#include "game/Game.h"
++#include "level/Level.h"
++#include "util/Hooking.h"
++
++#ifdef TRAE
++
++// Fields without a name in the instance struct yet
++template<typename T>
++static inline T& Field(Instance* instance, unsigned int offset) noexcept
++{
++	return *(T*)((char*)instance + offset);
++}
++
++static inline unsigned int& Flags(Instance* i) noexcept { return Field<unsigned int>(i, 0xA4); }
++static inline unsigned int& Flags2(Instance* i) noexcept { return Field<unsigned int>(i, 0xA8); }
++static inline short& Unit(Instance* i) noexcept { return Field<short>(i, 0xB2); }
++static inline unsigned int& DrawGroups(Instance* i) noexcept { return Field<unsigned int>(i, 0xDC); }
++static inline unsigned int& DrawGroupsParent(Instance* i) noexcept { return Field<unsigned int>(i, 0xE0); }
++
++static_assert(offsetof(BaseInstance, noDrawGroups) == 0xDC);
++static_assert(offsetof(AnimFragmentProcessor, mKeylist) == 0x24);
++static_assert(offsetof(AnimFragmentProcessor, mElapsedTime) == 0x28);
++static_assert(offsetof(AnimFragmentProcessor, mFlags) == 0x58);
++static_assert(offsetof(AnimFragment, mTimePerKey) == 0x1C);
++static_assert(offsetof(Object, functionTableID) == 0x10);
++static_assert(offsetof(Object, numAnims) == 0x1A);
++static_assert(offsetof(StreamUnit, baseAreaName) == 0xC);
++static_assert(sizeof(StreamUnit) == 0x5C);
++
++static void(*s_PlayerInit)(Instance*, GameTracker*) = nullptr;
++
++// The player's init function also destroys. A real player always has extra data, a puppet never does,
++// letting it through would clear the global player pointers of the real Lara.
++static void PlayerInit(Instance* instance, GameTracker* gameTracker)
++{
++	if ((Flags(instance) & 0x20000) && instance->extraData == nullptr)
++	{
++		return;
++	}
++
++	s_PlayerInit(instance, gameTracker);
++}
++
++static bool s_blocked[256]{};
++
++static bool IsCreature(Instance* instance) noexcept
++{
++	return instance && Creatures::IsBorrowed(instance->object);
++}
++
++// A real player always has extra data, see above. The first behaviours are all variants of Lara.
++static bool IsPuppet(Instance* instance) noexcept
++{
++	return instance && instance->object && instance->extraData == nullptr
++		&& instance->object->functionTableID >= 0 && instance->object->functionTableID <= 9;
++}
++
++// Whether an animation event changes something for the whole game instead of only for the instance.
++// Lara's animations use those for the player: dying fades out all sound, which only a reload brings back.
++static bool IsGlobalEvent(int info, const void* data) noexcept
++{
++	if (!data)
++	{
++		return false;
++	}
++
++	switch (info & 0xF)
++	{
++	case 1:
++		switch (*(const unsigned char*)data)
++		{
++		case 10: case 11: case 46: // screen colour and blur
++		case 19: case 20: case 21: case 23: // gamepad rumble
++		case 24: // screen fade
++		case 33:
++		case 36: case 41: // camera shake
++		case 49: case 50: // changes the real Lara's model
++			return true;
++		}
++		break;
++	case 2:
++		switch (*(const short*)data)
++		{
++		case 0x13: // sound switches
++		case 0x37: case 0x38: // volume and pitch of a whole group of sounds
++			return true;
++		}
++		break;
++	}
++
++	return false;
++}
++
++static int(*s_AnimCallback)(AnimProcessor*, int, int, int, void*, Instance*) = nullptr;
++
++static int AnimCallback(AnimProcessor* processor, int section, int message, int info, void* data, Instance* instance)
++{
++	// Creatures only make their sounds. Effects of an enemy can be attacks, which need the data of a real one.
++	if ((message == 6 || message == 7) && IsCreature(instance) && ((info & 0xF) == 1 || (info & 0xF) == 2))
++	{
++		return info;
++	}
++
++	// 6 and 7 are the events of an animation
++	if ((message == 6 || message == 7) && IsPuppet(instance) && IsGlobalEvent(info, data))
++	{
++		auto kind = (info & 0xF) == 2 ? 0x80 | (*(short*)data & 0x7F) : *(unsigned char*)data & 0x7F;
++		s_blocked[kind] = true;
++
++		return info;
++	}
++
++	return s_AnimCallback(processor, section, message, info, data, instance);
++}
++
++int Puppet::PollBlockedEvent() noexcept
++{
++	for (int i = 0; i < 256; i++)
++	{
++		if (s_blocked[i])
++		{
++			s_blocked[i] = false;
++			return i;
++		}
++	}
++
++	return -1;
++}
++
++void Puppet::ResetSound() noexcept
++{
++	// Nothing to reset before the sound tables are loaded
++	if (*(void**)0x8A687C)
++	{
++		Hooking::Call(0x5CF800);
++	}
++}
++
++static Puppet::PlaceCallback s_place = nullptr;
++static void(*s_PlaceInstances)(Instance*) = nullptr;
++
++static void PlaceInstances(Instance* first)
++{
++	if (s_place) s_place();
++	s_PlaceInstances(first);
++}
++
++void Puppet::OnPlace(PlaceCallback callback) noexcept
++{
++	s_place = callback;
++	MH_CreateHook((void*)0x4DFDF0, (void*)PlaceInstances, (void**)&s_PlaceInstances);
++	MH_EnableHook((void*)0x4DFDF0);
++}
++
++void Puppet::Install() noexcept
++{
++	MH_CreateHook((void*)0x459D20, AnimCallback, (void**)&s_AnimCallback);
++	MH_EnableHook((void*)0x459D20);
++
++	MH_CreateHook((void*)0x59D670, PlayerInit, (void**)&s_PlayerInit);
++	MH_EnableHook((void*)0x59D670);
++}
++
++static StreamUnit* GetUnit(int unit) noexcept
++{
++	return Hooking::CallReturn<StreamUnit*>(0x5DA880, unit);
++}
++
++bool Puppet::IsUnitLoaded(int unit) noexcept
++{
++	return GetUnit(unit) != nullptr;
++}
++
++AnimFragmentProcessor* Puppet::GetSection(Instance* instance) noexcept
++{
++	if (!instance->animComponent || !instance->animComponent->mAnimProcessor)
++	{
++		return nullptr;
++	}
++
++	return instance->animComponent->mAnimProcessor->mSection;
++}
++
++bool Puppet::Capture(PlayerState& state) noexcept
++{
++	auto player = Game::GetPlayerInstance();
++
++	if (!player || !player->object || !player->extraData)
++	{
++		return false;
++	}
++
++	auto section = GetSection(player);
++
++	if (!section || !section->mKeylist)
++	{
++		return false;
++	}
++
++	state.position[0] = player->position.x;
++	state.position[1] = player->position.y;
++	state.position[2] = player->position.z;
++	state.rotation[0] = player->rotation.x;
++	state.rotation[1] = player->rotation.y;
++	state.rotation[2] = player->rotation.z;
++	state.unit = Unit(player);
++	state.drawGroups = DrawGroups(player);
++	state.drawGroupsParent = IsPlayerHidden() ? 0 : DrawGroupsParent(player);
++	state.anim = G2EmulationInstanceQueryAnimation(player, 0);
++	state.animTime = section->mElapsedTime;
++	state.looping = (section->mFlags & G2ANIM_SECTIONFLAG_LOOPING) != 0;
++
++	state.paused = 0;
++	state.cine = 0;
++	state.attack = 0;
++	state.character = (uint8_t)std::max(Characters::FromObject(player->object), 0);
++
++	memset(state.area, 0, sizeof(state.area));
++
++	if (auto unit = GetUnit(state.unit))
++	{
++		strncpy(state.area, unit->baseAreaName, sizeof(state.area) - 1);
++	}
++
++	return true;
++}
++
++bool Puppet::Spawn(const PlayerState& state, Object* object) noexcept
++{
++	if (!Game::GetPlayerInstance() || !object)
++	{
++		return false;
++	}
++
++	cdc::Vector3 position;
++	position.x = state.position[0]; position.y = state.position[1]; position.z = state.position[2]; position.w = 1.f;
++
++	cdc::Euler rotation;
++	rotation.x = state.rotation[0]; rotation.y = state.rotation[1]; rotation.z = state.rotation[2]; rotation.w = 0.f;
++
++	// Without a function table the engine gives the instance its generic behaviour:
++	// it animates and draws, but none of the player code ever runs on it
++	auto table = object->functionTableID;
++	object->functionTableID = -1;
++
++	// Only the player's current object gets the skeleton of a player, so let it be that one for a moment
++	auto& playerObject = Game::GetGameTracker()->currentPlayerObjectID;
++	auto current = playerObject;
++	playerObject = object->uniqueID;
++
++	auto instance = INSTANCE_BirthObjectNoParent(state.unit, &position, &rotation, nullptr, object, 0, 0);
++
++	playerObject = current;
++	object->functionTableID = table;
++
++	if (!instance)
++	{
++		return false;
++	}
++
++	// Never write puppets to the save game
++	Flags2(instance) |= 0x20000;
++
++	// Instances of the current player object are put in a list which only the real player is removed from
++	Hooking::Call(0x4BE5B0, instance);
++
++	m_instance = instance;
++	m_object = object;
++	m_id = instance->introUniqueID;
++	m_creature = -1;
++
++	return true;
++}
++
++bool Puppet::SpawnCreature(const PlayerState& state, Object* original, int creature) noexcept
++{
++	if (!Game::GetPlayerInstance() || !original)
++	{
++		return false;
++	}
++
++	auto object = Creatures::Borrow(original);
++
++	if (!object)
++	{
++		return false;
++	}
++
++	cdc::Vector3 position;
++	position.x = state.position[0]; position.y = state.position[1]; position.z = state.position[2]; position.w = 1.f;
++
++	cdc::Euler rotation;
++	rotation.x = 0.f; rotation.y = 0.f; rotation.z = state.rotation[2]; rotation.w = 0.f;
++
++	// Birth makes the parts which shots and other things hit from the object's models. Without any it can't be hit,
++	// or the player would hit the creature it is hidden in.
++	auto models = object->numModels;
++	object->numModels = 0;
++	auto instance = INSTANCE_BirthObjectNoParent(state.unit, &position, &rotation, nullptr, object, 0, 0);
++	object->numModels = models;
++
++	if (!instance)
++	{
++		return false;
++	}
++
++	Flags2(instance) |= 0x20000;
++
++	m_instance = instance;
++	m_object = object;
++	m_id = instance->introUniqueID;
++	m_creature = creature;
++	m_speed = 0.f;
++	m_fromTime = 0;
++	m_attack = -1;
++	m_attackUntil = 0;
++
++	// Later the game finds the animation by itself, but it starts with the first one
++	for (int i = 0; i < 3; i++) m_target[i] = state.position[i];
++	m_target[2] += Creatures::Get(creature).height;
++	m_turn = state.rotation[2];
++	Reposition();
++	PlayCreature(Creatures::Get(creature).idle, 1.f, true);
++
++	return true;
++}
++
++bool Puppet::IsAlive() noexcept
++{
++	if (!m_instance)
++	{
++		return false;
++	}
++
++	auto found = false;
++
++	Instances::Iterate([&](Instance* instance)
++	{
++		found |= instance == m_instance && instance->object == m_object && instance->introUniqueID == m_id;
++	});
++
++	// Marked for removal
++	if (found && (Flags(m_instance) & 0x20))
++	{
++		found = false;
++	}
++
++	if (!found)
++	{
++		m_instance = nullptr;
++	}
++
++	return found;
++}
++
++void Puppet::Remove() noexcept
++{
++	if (m_instance)
++	{
++		// Ask the game to remove it at the end of the frame
++		Flags(m_instance) = (Flags(m_instance) & ~0x400) | 0x20;
++		m_instance = nullptr;
++	}
++}
++
++// Sections of the animation are 0x70 bytes, the game has a function for the speed of one
++static void SetSpeed(Instance* instance, float speed) noexcept
++{
++	Hooking::Call(0x4DE840, instance, 0, speed);
++}
++
++void Puppet::PlayCreature(int anim, float rate, bool looping, bool restart) noexcept
++{
++	auto section = GetSection(m_instance);
++
++	if (!section || anim < 0 || anim >= m_object->numAnims || m_object->animList[anim].animationID == 0)
++	{
++		return;
++	}
++
++	// A few frames to blend from one into the other, like the game does for enemies
++	if (restart || !section->mKeylist || G2EmulationInstanceQueryAnimation(m_instance, 0) != anim)
++	{
++		G2EmulationInstanceSetAnimation(m_instance, 0, anim, 0, section->mKeylist ? 5 : 0);
++		G2EmulationInstanceSetMode(m_instance, 0, looping ? 2 : 1);
++	}
++
++	SetSpeed(m_instance, rate);
++}
++
++void Puppet::ApplyCreature(const PlayerState& state) noexcept
++{
++	auto& info = Creatures::Get(m_creature);
++	auto now = Net::Now();
++
++	for (int i = 0; i < 3; i++) m_target[i] = state.position[i];
++	m_target[2] += info.height;
++	m_turn = state.rotation[2];
++	Reposition();
++
++	// Measured over a while, steps between two frames are too uneven
++	if (!m_fromTime || now - m_fromTime >= 100)
++	{
++		auto x = state.position[0] - m_from[0], y = state.position[1] - m_from[1], z = state.position[2] - m_from[2];
++
++		if (m_fromTime)
++		{
++			// Climbing counts as walking
++			auto distance = std::sqrt(x * x + y * y) + std::fabs(z) * 0.5f;
++			auto speed = distance * 1000.f / (now - m_fromTime);
++			m_speed = speed > 6000.f ? 0.f : (m_speed + speed) * 0.5f;
++		}
++
++		for (int i = 0; i < 3; i++) m_from[i] = state.position[i];
++		m_fromTime = now;
++	}
++
++	// Hidden in a cutscene, or the player is
++	auto hidden = state.drawGroups == ~0u ? ~0u : 0u;
++	DrawGroups(m_instance) = hidden;
++
++	if (Unit(m_instance) != state.unit)
++	{
++		Hooking::Call(0x458C90, m_instance, state.unit);
++	}
++
++	if (m_attack != state.attack)
++	{
++		auto first = m_attack < 0;
++		m_attack = state.attack;
++
++		if (!first && !IsAttacking(now) && info.attack >= 0 && info.attack < m_object->numAnims)
++		{
++			// Again when it just did that
++			PlayCreature(info.attack, 1.f, false, true);
++
++			auto section = GetSection(m_instance);
++
++			if (section && section->mKeylist)
++			{
++				m_attackUntil = now + section->mKeylist->mTimePerKey * section->mKeylist->mKeyCount / 3;
++			}
++		}
++	}
++
++	if (IsAttacking(now))
++	{
++		return;
++	}
++
++	m_attackUntil = 0;
++
++	if (state.paused)
++	{
++		SetSpeed(m_instance, 0.01f);
++	}
++	else if (m_speed < 60.f)
++	{
++		PlayCreature(info.idle, 1.f, true);
++	}
++	else
++	{
++		float rate;
++		auto anim = Creatures::GetMove(m_creature, m_speed, rate);
++		PlayCreature(anim, rate, true);
++	}
++}
++
++void Puppet::Reposition(const float* position, float turn) noexcept
++{
++	for (int i = 0; i < 3; i++) m_target[i] = position[i];
++	m_target[2] += Creatures::Get(m_creature).height;
++	m_turn = turn;
++	Reposition();
++}
++
++void Puppet::Reposition() noexcept
++{
++	if (m_creature < 0 || !m_instance)
++	{
++		return;
++	}
++
++	m_instance->position.x = m_target[0];
++	m_instance->position.y = m_target[1];
++	m_instance->position.z = m_target[2];
++	m_instance->rotation.x = 0.f;
++	m_instance->rotation.y = 0.f;
++	m_instance->rotation.z = m_turn;
++}
++
++struct Hidden
++{
++	Instance* instance;
++	int id;
++	unsigned int before;
++};
++
++static Hidden s_hidden[8];
++
++bool Puppet::IsPlayerHidden() noexcept
++{
++	auto player = Game::GetPlayerInstance();
++
++	for (auto& hidden : s_hidden)
++	{
++		if (hidden.instance && hidden.instance == player && hidden.id == player->introUniqueID)
++		{
++			return true;
++		}
++	}
++
++	return false;
++}
++
++void Puppet::HidePlayer(bool hide) noexcept
++{
++	auto player = Game::GetPlayerInstance();
++	bool seen[8] = {};
++
++	Instances::Iterate([&](Instance* instance)
++	{
++		// The second field is what the instance is attached to, weapons for example
++		auto wanted = hide && player && (instance == player || Field<Instance*>(instance, 0xB8) == player);
++		Hidden* entry = nullptr;
++		Hidden* unused = nullptr;
++
++		for (auto& hidden : s_hidden)
++		{
++			if (hidden.instance == instance && hidden.id == instance->introUniqueID) entry = &hidden;
++			if (!hidden.instance) unused = &hidden;
++		}
++
++		if (wanted && !entry && unused)
++		{
++			entry = unused;
++			*entry = { instance, instance->introUniqueID, DrawGroupsParent(instance) };
++		}
++
++		if (!entry)
++		{
++			return;
++		}
++
++		if (wanted)
++		{
++			DrawGroupsParent(instance) = ~0u;
++			seen[entry - s_hidden] = true;
++		}
++		else
++		{
++			DrawGroupsParent(instance) = entry->before;
++		}
++	});
++
++	// Shown again, or gone
++	for (int i = 0; i < 8; i++)
++	{
++		if (!seen[i]) s_hidden[i].instance = nullptr;
++	}
++}
++
++void Puppet::Apply(const PlayerState& state) noexcept
++{
++	if (m_creature >= 0)
++	{
++		ApplyCreature(state);
++		return;
++	}
++
++	m_instance->position.x = state.position[0];
++	m_instance->position.y = state.position[1];
++	m_instance->position.z = state.position[2];
++	m_instance->rotation.x = state.rotation[0];
++	m_instance->rotation.y = state.rotation[1];
++	m_instance->rotation.z = state.rotation[2];
++
++	DrawGroups(m_instance) = state.drawGroups;
++	DrawGroupsParent(m_instance) = state.drawGroupsParent;
++
++	// Move along to the next level section
++	if (Unit(m_instance) != state.unit)
++	{
++		Hooking::Call(0x458C90, m_instance, state.unit);
++	}
++
++	ApplyAnimation(m_instance, state.anim, state.animTime, state.looping != 0, state.paused != 0);
++}
++
++void Puppet::ApplyAnimation(Instance* instance, int anim, float time, bool looping, bool paused) noexcept
++{
++	auto section = GetSection(instance);
++
++	if (!section || !section->mKeylist || anim < 0 || anim >= instance->object->numAnims)
++	{
++		return;
++	}
++
++	auto changed = G2EmulationInstanceQueryAnimation(instance, 0) != anim;
++
++	// Allow some drift, the instance plays the animation by itself
++	if (!changed && (paused || std::fabs(section->mElapsedTime - time) < 300.f))
++	{
++		return;
++	}
++
++	if (changed)
++	{
++		G2EmulationInstanceSetAnimation(instance, 0, anim, 0, 0);
++		G2EmulationInstanceSetMode(instance, 0, looping ? 2 : 1);
++	}
++
++	auto timePerKey = section->mKeylist->mTimePerKey;
++	auto frame = timePerKey > 0 ? (int)(time / timePerKey) : 0;
++
++	if (frame > 0 && frame < section->mKeylist->mKeyCount)
++	{
++		G2EmulationInstanceSetAnimation(instance, 0, anim, frame, 0);
++		G2EmulationInstanceSetMode(instance, 0, looping ? 2 : 1);
++	}
++}
++
++#endif
+diff --git a/src/coop/Puppet.h b/src/coop/Puppet.h
+new file mode 100644
+index 0000000..810b93c
+--- /dev/null
++++ b/src/coop/Puppet.h
+@@ -0,0 +1,74 @@
++#pragma once
++
++#include "instance/Instance.h"
++#include "PlayerState.h"
++
++struct GameTracker;
++
++// A Lara or creature model without any logic of its own
++class Puppet
++{
++private:
++	Instance* m_instance = nullptr;
++	Object* m_object = nullptr;
++	int m_id = 0;
++
++	// Only for creatures, which play their own animations to go with the player's movement
++	int m_creature = -1;
++	float m_target[3] = {};
++	float m_turn = 0.f;
++	float m_from[3] = {};
++	uint32_t m_fromTime = 0;
++	float m_speed = 0.f;
++	int m_attack = -1;				// Last one seen
++	uint32_t m_attackUntil = 0;
++
++	void ApplyCreature(const PlayerState& state) noexcept;
++	void PlayCreature(int anim, float rate, bool looping, bool restart = false) noexcept;
++	bool IsAttacking(uint32_t now) const noexcept { return m_attackUntil && (int32_t)(m_attackUntil - now) > 0; }
++
++public:
++	// Installs the hook which keeps puppet removal away from the real player's globals
++	static void Install() noexcept;
++
++	// Reads the state of the real player, returns false when there is none
++	static bool Capture(PlayerState& state) noexcept;
++
++	// The object has to be a loaded character
++	bool Spawn(const PlayerState& state, Object* object) noexcept;
++
++	// The object has to be the one of the creature, see Creatures
++	bool SpawnCreature(const PlayerState& state, Object* object, int creature) noexcept;
++	void Remove() noexcept;
++	void Apply(const PlayerState& state) noexcept;
++
++	// Puts a creature back in its place, its animation moves it as well
++	void Reposition() noexcept;
++	void Reposition(const float* position, float turn) noexcept;
++
++	// Hides or shows the real player and what it holds, without touching what the game itself hides
++	static void HidePlayer(bool hide) noexcept;
++	static bool IsPlayerHidden() noexcept;
++
++	// Called right before the game places all models for drawing
++	using PlaceCallback = void(*)();
++	static void OnPlace(PlaceCallback callback) noexcept;
++
++	// Whether this part of the level is loaded, puppets can only be in loaded units
++	static bool IsUnitLoaded(int unit) noexcept;
++
++	Instance* GetInstance() const noexcept { return m_instance; }
++
++	// Also used for enemies
++	static AnimFragmentProcessor* GetSection(Instance* instance) noexcept;
++	static void ApplyAnimation(Instance* instance, int anim, float time, bool looping, bool paused) noexcept;
++
++	// Global animation events which were kept from a puppet, -1 when there are no more
++	static int PollBlockedEvent() noexcept;
++
++	// Puts the volume of all sound groups back to normal
++	static void ResetSound() noexcept;
++
++	// Checks whether the game still has our instance
++	bool IsAlive() noexcept;
++};
+diff --git a/src/coop/Tether.h b/src/coop/Tether.h
+new file mode 100644
+index 0000000..80c7e7c
+--- /dev/null
++++ b/src/coop/Tether.h
+@@ -0,0 +1,58 @@
++#pragma once
++
++#include <cstdint>
++
++// Decides when a player who strays from the host is warned and pulled back
++class Tether
++{
++public:
++	enum class Action { None, Warn, Countdown, Pull };
++
++	static constexpr uint32_t Grace = 4000;
++	static constexpr uint32_t Cooldown = 3000;
++
++private:
++	bool m_outside = false;
++	bool m_pulled = false;
++	uint32_t m_since = 0;
++	uint32_t m_pulledAt = 0;
++
++public:
++	void Reset() noexcept { m_outside = false; }
++
++	Action Update(float distance, float limit, uint32_t now) noexcept
++	{
++		if (distance <= limit)
++		{
++			m_outside = false;
++			return distance > limit * 0.75f ? Action::Warn : Action::None;
++		}
++
++		// Give the position time to settle after a pull
++		if (m_pulled && now - m_pulledAt < Cooldown)
++		{
++			return Action::None;
++		}
++
++		if (!m_outside)
++		{
++			m_outside = true;
++			m_since = now;
++		}
++
++		if (now - m_since >= Grace)
++		{
++			m_outside = false;
++			m_pulled = true;
++			m_pulledAt = now;
++			return Action::Pull;
++		}
++
++		return Action::Countdown;
++	}
++
++	int SecondsLeft(uint32_t now) const noexcept
++	{
++		return m_outside ? (int)((Grace - (now - m_since) + 999) / 1000) : 0;
++	}
++};
+diff --git a/src/coop/World.cpp b/src/coop/World.cpp
+new file mode 100644
+index 0000000..c760b23
+--- /dev/null
++++ b/src/coop/World.cpp
+@@ -0,0 +1,539 @@
++#include <MinHook.h>
++#include <cstdarg>
++#include <cstdio>
++#include <cstring>
++
++#include "World.h"
++#include "Events.h"
++#include "Pack.h"
++#include "game/Game.h"
++#include "input/Input.h"
++#include "instance/Instances.h"
++#include "util/Hooking.h"
++
++#ifdef TRAE
++
++// Save memory: what the game writes to a save file. There is a working copy, and the one of the last checkpoint.
++static constexpr size_t SaveSize = 0x17C00;
++static constexpr size_t SaveHeader = 0x32F4;
++static constexpr uint32_t SaveEnd = 0xDEADBEEF;
++static constexpr size_t SavePlayerObject = 0x34;
++static char*& s_checkpointMemory = *(char**)0x88F374;
++static char*& s_saveHeader = *(char**)0x895404;
++
++static constexpr uintptr_t SaveCheckpoint = 0x5C6760;	// (char keepWorking)
++static constexpr uintptr_t RestoreCheckpoint = 0x5C5A60;	// (char fromFile)
++static constexpr uintptr_t WipeSave = 0x5C3460;			// (char)
++static constexpr uintptr_t LevelDone = 0x4542B0;		// (int reason)
++static constexpr uintptr_t StartBlockingCine = 0x4207E0;	// (const char* name, char flag)
++static constexpr uintptr_t CineIsPlaying = 0x420050;
++static constexpr uintptr_t PostMessage_ = 0x4580B0;
++static constexpr uintptr_t Query = 0x458060;
++
++// The main loop plays the opening cutscene of a level itself, that happens on every machine anyway
++static constexpr uintptr_t LevelOpeningReturn = 0x460A1F;
++
++static constexpr int LevelDoneRestore = 6;	// Same as dying
++static constexpr int QueryCheckpoint = 0x57;
++static constexpr int MessageActivate = 0x800032;
++
++static World* s_world = nullptr;
++static char(*s_Save)(int) = nullptr;
++static char(*s_Restore)(int) = nullptr;
++static int(*s_Wipe)(int) = nullptr;
++static int(*s_StartCine)(const char*, int) = nullptr;
++
++static char HookSave(int keep)
++{
++	auto result = s_Save(keep);
++	if (s_world) s_world->OnSaved();
++	return result;
++}
++
++static char HookRestore(int fromFile)
++{
++	if (s_world && !fromFile) s_world->OnRestoring();
++	auto result = s_Restore(fromFile);
++	if (s_world) s_world->OnRestored(fromFile != 0);
++	return result;
++}
++
++static int HookWipe(int flag)
++{
++	auto result = s_Wipe(flag);
++	if (s_world) s_world->OnWiped();
++	return result;
++}
++
++static int HookStartCine(const char* name, int flag)
++{
++	auto caller = (uintptr_t)__builtin_return_address(0);
++	auto result = s_StartCine(name, flag);
++
++	if (result && s_world && name && caller != LevelOpeningReturn)
++	{
++		s_world->OnCineStarted(name, (uint8_t)flag);
++	}
++
++	return result;
++}
++
++static bool IsValidSave(const char* memory) noexcept
++{
++	if (!memory)
++	{
++		return false;
++	}
++
++	uint32_t end, length;
++	memcpy(&end, memory + SaveSize - 4, 4);
++	memcpy(&length, memory + 4, 4);
++
++	return end == SaveEnd && length <= SaveSize - SaveHeader - 4 && memchr(memory + 0x10, 0, 16) != nullptr;
++}
++
++static int16_t GetLevel(const char* memory) noexcept
++{
++	int16_t level;
++	memcpy(&level, memory + 0xA, 2);
++	return level;
++}
++
++// ID of the checkpoint object which was touched last
++static int GetCheckpointId() noexcept
++{
++	auto player = Game::GetPlayerInstance();
++
++	if (!player || !player->extraData)
++	{
++		return 0;
++	}
++
++	auto data = Hooking::CallReturn<char*>(Query, player, QueryCheckpoint);
++	return data ? *(int*)(data + 0x14) : 0;
++}
++
++World::World(Net& net, Enemies& enemies, Items& items, LogFunction log, MessageFunction message) :
++	m_net(net), m_enemies(enemies), m_items(items), m_log(log), m_message(message)
++{
++}
++
++void World::Log(const char* fmt, ...) noexcept
++{
++	char text[256];
++	va_list args;
++	va_start(args, fmt);
++	vsnprintf(text, sizeof(text), fmt, args);
++	va_end(args);
++	m_log(text);
++}
++
++void World::Install() noexcept
++{
++	s_world = this;
++
++	MH_CreateHook((void*)SaveCheckpoint, (void*)HookSave, (void**)&s_Save);
++	MH_CreateHook((void*)RestoreCheckpoint, (void*)HookRestore, (void**)&s_Restore);
++	MH_CreateHook((void*)WipeSave, (void*)HookWipe, (void**)&s_Wipe);
++	MH_CreateHook((void*)StartBlockingCine, (void*)HookStartCine, (void**)&s_StartCine);
++
++	for (auto address : { SaveCheckpoint, RestoreCheckpoint, WipeSave, StartBlockingCine })
++	{
++		MH_EnableHook((void*)address);
++	}
++}
++
++std::string World::GetName(int id) const noexcept
++{
++	char name[Net::NameLength];
++	uint32_t session;
++	return id >= 0 && id < Net::MaxPlayers && m_net.GetPlayer(id, name, &session) ? name : "Somebody";
++}
++
++bool World::IsCinePlaying() noexcept
++{
++	return Hooking::CallReturn<char>(CineIsPlaying) != 0;
++}
++
++void World::Reset() noexcept
++{
++	m_pending.clear();
++	m_pendingReload = m_forceReload = false;
++	m_cine = {};
++	m_played.clear();
++	m_follow = -1;
++	for (auto& owed : m_owed) owed = false;
++}
++
++// Checkpoints
++
++void World::SendCheckpoint(int target, bool reload) noexcept
++{
++	if (!IsValidSave(s_checkpointMemory))
++	{
++		Log("no valid checkpoint to send");
++		return;
++	}
++
++	CheckpointEvent header = { reload, GetLevel(s_checkpointMemory) };
++	auto packed = Pack::Compress((const uint8_t*)s_checkpointMemory, SaveSize);
++	packed.insert(packed.begin(), (uint8_t*)&header, (uint8_t*)&header + sizeof(header));
++	m_net.SendEvent(target, EVENT_CHECKPOINT, packed.data(), packed.size());
++
++	Log("sent checkpoint in %.16s level %d to %d, %u bytes, reload %d", s_checkpointMemory + 0x10, header.level, target, (unsigned int)packed.size(), reload);
++}
++
++void World::OnSaved() noexcept
++{
++	if (m_switching)
++	{
++		return;
++	}
++
++	auto id = GetCheckpointId();
++
++	if (IsHosting())
++	{
++		SendCheckpoint(Net::Everybody, m_forceReload);
++
++		if (m_forceReload)
++		{
++			m_enemies.Reloaded(true);
++			m_played.clear();
++			m_forceReload = false;
++		}
++	}
++	else if (IsJoined() && id > 0 && id != m_lastCheckpoint)
++	{
++		// Let the host save there as well, that comes back to everybody
++		CheckpointReachedEvent event = { id };
++		m_net.SendEvent(0, EVENT_CHECKPOINT_REACHED, &event, sizeof(event));
++		Log("reached checkpoint %d", id);
++	}
++
++	m_items.OnSaved(m_wiped);
++	m_wiped = false;
++	m_lastCheckpoint = id;
++}
++
++// Save memory also says who the player was
++void World::OnRestoring() noexcept
++{
++	if (m_playerObject > 0 && IsValidSave(s_checkpointMemory))
++	{
++		*(int16_t*)(s_checkpointMemory + SavePlayerObject) = (int16_t)m_playerObject;
++	}
++}
++
++void World::OnRestored(bool fromFile) noexcept
++{
++	if (IsHosting())
++	{
++		// Died or loaded a save, everybody goes back together
++		m_enemies.Reloaded(true);
++		m_played.clear();
++		m_forceReload = false;
++		SendCheckpoint(Net::Everybody, true);
++	}
++	else
++	{
++		m_enemies.Reloaded(false);
++		m_moved++;
++	}
++
++	m_items.OnRestored(fromFile);
++	m_wiped = false;
++	m_lastCheckpoint = 0;
++}
++
++void World::OnWiped() noexcept
++{
++	m_forceReload = IsHosting();
++	m_wiped = true;
++}
++
++void World::PlayerJoined(int id) noexcept
++{
++	if (IsHosting())
++	{
++		m_owed[id] = true;
++	}
++}
++
++void World::RequestCheckpoint() noexcept
++{
++	m_net.SendEvent(0, EVENT_CHECKPOINT_REQUEST, nullptr, 0);
++}
++
++void World::OnCheckpoint(const NetEvent& event) noexcept
++{
++	CheckpointEvent header;
++
++	if (!IsJoined() || event.from != 0 || event.data.size() <= sizeof(header))
++	{
++		return;
++	}
++
++	memcpy(&header, event.data.data(), sizeof(header));
++	std::vector<uint8_t> memory(SaveSize);
++
++	if (!Pack::Decompress(event.data.data() + sizeof(header), event.data.size() - sizeof(header), memory.data(), SaveSize) ||
++		!IsValidSave((const char*)memory.data()))
++	{
++		Log("bad checkpoint from host");
++		return;
++	}
++
++	// Another language or version of the game would not understand it
++	if (s_saveHeader && *(int16_t*)(memory.data() + 2) != *(int16_t*)(s_saveHeader + 2) && *(int16_t*)(s_saveHeader + 2) != 0)
++	{
++		Log("save version %d differs from ours %d", *(int16_t*)(memory.data() + 2), *(int16_t*)(s_saveHeader + 2));
++		m_message("The host has another version of the game, can't share checkpoints.", 6000);
++		return;
++	}
++
++	Log("got checkpoint in %.16s level %d, reload %d", (const char*)memory.data() + 0x10, header.level, header.reload);
++
++	m_received++;
++	m_pending = std::move(memory);
++	m_pendingReload |= header.reload != 0;
++
++	if (header.reload)
++	{
++		// What happened before doesn't count any more. What the host sends next does.
++		m_enemies.Reloaded(true);
++		m_played.clear();
++		m_cine = {};
++		m_follow = -1;
++	}
++}
++
++void World::UpdateCheckpoint() noexcept
++{
++	for (int id = 1; id < Net::MaxPlayers; id++)
++	{
++		if (m_owed[id])
++		{
++			m_owed[id] = false;
++			SendCheckpoint(id, true);
++			m_enemies.SendDead(id);
++			m_items.SendAll(id);
++		}
++	}
++
++	// Already loading something, or in the middle of a cutscene
++	if (m_pending.empty() || !s_checkpointMemory || !s_saveHeader || *(char*)0x838410 != 0 || *(char*)0x838411 != 0 || IsCinePlaying())
++	{
++		return;
++	}
++
++	if (GetLevel((const char*)m_pending.data()) != GetLevel(s_saveHeader))
++	{
++		m_pendingReload = true;
++	}
++
++	// From now on dying brings us back here too
++	memcpy(s_checkpointMemory, m_pending.data(), SaveSize);
++
++	// The host's character isn't ours
++	if (auto current = Game::GetGameTracker()->currentPlayerObjectID)
++	{
++		*(int16_t*)(s_checkpointMemory + SavePlayerObject) = (int16_t)current;
++	}
++
++	m_pending.clear();
++
++	if (m_pendingReload)
++	{
++		m_pendingReload = false;
++		Log("moving to the host's checkpoint");
++		m_message("Moving to the host's checkpoint.", 4000);
++		Hooking::Call(LevelDone, LevelDoneRestore);
++	}
++}
++
++void World::OnCheckpointReached(const NetEvent& event) noexcept
++{
++	CheckpointReachedEvent reached;
++
++	if (!IsHosting() || event.data.size() != sizeof(reached))
++	{
++		return;
++	}
++
++	memcpy(&reached, event.data.data(), sizeof(reached));
++
++	if (reached.id <= 0 || !Game::GetPlayerInstance() || Game::GetGameTracker()->gameMode != 0 || *(char*)0x838410 != 0 || reached.id == GetCheckpointId())
++	{
++		return;
++	}
++
++	Instance* checkpoint = nullptr;
++
++	Instances::Iterate([&](Instance* instance)
++	{
++		if (instance->introUniqueID == reached.id && instance->object && instance->object->name && instance->data && instance->extraData &&
++			strstr(instance->object->name, "checkpoint"))
++		{
++			checkpoint = instance;
++		}
++	});
++
++	if (!checkpoint)
++	{
++		Log("player %d reached checkpoint %d, not loaded here", event.from, reached.id);
++		return;
++	}
++
++	Log("player %d reached checkpoint %d", event.from, reached.id);
++	Hooking::Call(PostMessage_, checkpoint, MessageActivate, 1);
++}
++
++// Cutscenes
++
++void World::OnCineStarted(const char* name, uint8_t flag) noexcept
++{
++	if (m_startingRemote || (!IsHosting() && !IsJoined()))
++	{
++		return;
++	}
++
++	Log("cutscene %.63s started here", name);
++
++	// Somebody walking into the trigger later than the others only sees it again himself
++	if (strlen(name) >= sizeof(CineEvent::name) || !m_played.insert(name).second)
++	{
++		return;
++	}
++
++	CineEvent event = {};
++	event.flag = flag;
++	strcpy(event.name, name);
++	m_net.SendEvent(Net::Everybody, EVENT_CINE, &event, sizeof(event));
++}
++
++void World::OnCine(const NetEvent& event) noexcept
++{
++	CineEvent cine;
++
++	if (event.data.size() != sizeof(cine))
++	{
++		return;
++	}
++
++	memcpy(&cine, event.data.data(), sizeof(cine));
++	cine.name[sizeof(cine.name) - 1] = 0;
++
++	for (auto c = cine.name; *c; c++)
++	{
++		if (*c < 32 || *c > 126) return;
++	}
++
++	Log("cutscene %s started by player %d", cine.name, event.from);
++
++	if (!cine.name[0] || !m_played.insert(cine.name).second)
++	{
++		return;
++	}
++
++	m_cine.active = true;
++	m_cine.name = cine.name;
++	m_cine.flag = cine.flag;
++	m_cine.from = event.from;
++	m_cine.until = Net::Now() + 15000;
++	m_cine.retry = 0;
++}
++
++void World::UpdateCine() noexcept
++{
++	auto now = Net::Now();
++	auto playing = IsCinePlaying();
++
++	// Wait a moment so the player who started it has been put in the right place
++	if (playing || m_cine.active)
++	{
++		m_followSince = now;
++	}
++
++	if (!m_cine.active || playing || *(char*)0x838410 != 0 || (int32_t)(now - m_cine.retry) < 0)
++	{
++		return;
++	}
++
++	m_cine.retry = now + 250;
++
++	auto data = *(char**)0x86C90C;
++
++	if (data && *(float*)(data + 0x6C0) > 0.f)
++	{
++		m_startingRemote = true;
++		auto started = s_StartCine(m_cine.name.c_str(), m_cine.flag);
++		m_startingRemote = false;
++
++		if (started)
++		{
++			Log("cutscene %s playing along", m_cine.name.c_str());
++			m_cine.active = false;
++			m_follow = m_cine.from;
++			m_followSince = now;
++			return;
++		}
++	}
++
++	if ((int32_t)(now - m_cine.until) > 0)
++	{
++		Log("cutscene %s not available here", m_cine.name.c_str());
++		m_message((GetName(m_cine.from) + " is watching a cutscene somewhere else.").c_str(), 4000);
++		m_cine.active = false;
++	}
++}
++
++bool World::TakeFollow(int& id) noexcept
++{
++	if (m_follow < 0 || Net::Now() - m_followSince < 1500)
++	{
++		return false;
++	}
++
++	id = m_follow;
++	m_follow = -1;
++
++	return true;
++}
++
++void World::ReadEvents() noexcept
++{
++	NetEvent event;
++
++	while (m_net.PollEvent(event))
++	{
++		switch (event.type)
++		{
++		case EVENT_CINE: OnCine(event); break;
++		case EVENT_CHECKPOINT: OnCheckpoint(event); break;
++		case EVENT_CHECKPOINT_REACHED: OnCheckpointReached(event); break;
++		case EVENT_CHECKPOINT_REQUEST:
++			if (IsHosting()) m_owed[event.from] = true;
++			break;
++		case EVENT_ENEMY_DAMAGE: m_enemies.OnDamage(event); break;
++		case EVENT_ENEMY_KILL: m_enemies.OnKill(event); break;
++		case EVENT_ENEMY_DEAD: if (event.from == 0) m_enemies.OnDead(event); break;
++		default: m_items.Receive(event); break;
++		}
++	}
++
++	EnemyUpdate update;
++
++	while (m_net.PollEnemies(update))
++	{
++		m_enemies.OnUpdate(update);
++	}
++}
++
++void World::Update() noexcept
++{
++	UpdateCheckpoint();
++	UpdateCine();
++}
++
++#endif
+diff --git a/src/coop/World.h b/src/coop/World.h
+new file mode 100644
+index 0000000..79266b3
+--- /dev/null
++++ b/src/coop/World.h
+@@ -0,0 +1,110 @@
++#pragma once
++
++#include <functional>
++#include <set>
++#include <string>
++#include <vector>
++
++#include "Enemies.h"
++#include "Items.h"
++#include "Net.h"
++
++// Cutscenes and checkpoints. The host's save memory is the one that counts for everybody.
++class World
++{
++public:
++	using LogFunction = std::function<void(const std::string&)>;
++	using MessageFunction = std::function<void(const char*, uint32_t)>;
++
++private:
++	Net& m_net;
++	Enemies& m_enemies;
++	Items& m_items;
++	LogFunction m_log;
++	MessageFunction m_message;
++
++	// Checkpoints
++	std::vector<uint8_t> m_pending;	// Save memory from the host which still has to be put in place
++	bool m_pendingReload = false;
++	bool m_forceReload = false;		// Host: started over, the next save moves everybody
++	bool m_owed[Net::MaxPlayers] = {};
++	int m_lastCheckpoint = 0;
++	int m_received = 0;
++	int m_moved = 0;
++	int m_playerObject = 0;
++	bool m_switching = false;
++	bool m_wiped = false;			// A new game, until its first checkpoint
++
++	// Cutscenes
++	struct PendingCine
++	{
++		bool active = false;
++		std::string name;
++		uint8_t flag = 0;
++		int from = -1;
++		uint32_t until = 0;
++		uint32_t retry = 0;
++	};
++
++	PendingCine m_cine;
++	std::set<std::string> m_played;
++	bool m_startingRemote = false;
++	int m_follow = -1;				// Go to this player when the cutscene is over
++	uint32_t m_followSince = 0;
++
++	void Log(const char* fmt, ...) noexcept;
++	bool IsHosting() const noexcept { return m_net.GetStatus() == Net::Status::Hosting; }
++	bool IsJoined() const noexcept { return m_net.GetStatus() == Net::Status::Joined; }
++	void SendCheckpoint(int target, bool reload) noexcept;
++	void UpdateCheckpoint() noexcept;
++	void UpdateCine() noexcept;
++	void OnCheckpoint(const NetEvent& event) noexcept;
++	void OnCheckpointReached(const NetEvent& event) noexcept;
++	void OnCine(const NetEvent& event) noexcept;
++	std::string GetName(int id) const noexcept;
++
++public:
++	World(Net& net, Enemies& enemies, Items& items, LogFunction log, MessageFunction message);
++
++	void Install() noexcept;
++
++	// Every frame, also in menus
++	void ReadEvents() noexcept;
++
++	// Every frame while in a level
++	void Update() noexcept;
++
++	// Host: somebody joined and has to be moved to our checkpoint
++	void PlayerJoined(int id) noexcept;
++
++	// Client: asks to be moved to the host's checkpoint again
++	void RequestCheckpoint() noexcept;
++
++	// The session ended
++	void Reset() noexcept;
++
++	static bool IsCinePlaying() noexcept;
++
++	// True until save memory from the host has been loaded
++	bool IsMoving() const noexcept { return m_pendingReload; }
++
++	// Go up when the host's save memory arrives, and when this machine has loaded it
++	int GetReceived() const noexcept { return m_received; }
++	int GetMoved() const noexcept { return m_moved; }
++
++	// Object the player wants to be after going back to a checkpoint, 0 to leave it to the save
++	void SetPlayerObject(int id) noexcept { m_playerObject = id; }
++	void OnRestoring() noexcept;
++
++	// The game may save while it changes the character, that isn't a checkpoint for the others
++	void SetSwitching(bool switching) noexcept { m_switching = switching; m_items.OnSwitched(); }
++
++	// Set once a cutscene started by somebody else is over
++	bool TakeFollow(int& id) noexcept;
++
++	// For the hooks
++	void OnSaved() noexcept;
++	void OnRestored(bool fromFile) noexcept;
++	void OnWiped() noexcept;
++	void OnCineStarted(const char* name, uint8_t flag) noexcept;
++};
+diff --git a/src/modules/Coop.cpp b/src/modules/Coop.cpp
+new file mode 100644
+index 0000000..7dfdcd9
+--- /dev/null
++++ b/src/modules/Coop.cpp
+@@ -0,0 +1,1189 @@
++#include <imgui.h>
++#include <cmath>
++#include <cstdarg>
++#include <cstddef>
++#include <string>
++
++#include "Coop.h"
++#include "coop/Blocker.h"
++#include "game/Game.h"
++#include "input/Input.h"
++#include "level/Stream.h"
++#include "render/Draw.h"
++#include "render/Font.h"
++#include "util/Hooking.h"
++
++#ifdef TRAE
++// Offsets checked against the Anniversary executable
++static_assert(offsetof(Instance, position) == 0x10);
++static_assert(offsetof(Instance, rotation) == 0x30);
++static_assert(offsetof(Instance, object) == 0x94);
++static_assert(offsetof(Instance, animComponent) == 0xF4);
++static_assert(offsetof(Instance, data) == 0x1C0);
++static_assert(offsetof(Instance, introUniqueID) == 0x1D0);
++static_assert(offsetof(Instance, extraData) == 0x23C);
++static_assert(offsetof(AnimProcessor, mSection) == 0x120);
++static_assert(offsetof(AnimProcessor, mSectionCount) == 0x150);
++static_assert(offsetof(GameTracker, gameMode) == 0xE3);
++static_assert(offsetof(GameTracker, playerInstance) == 0xC);
++static_assert(offsetof(GameTracker, levelDone) == 0xE0);
++static_assert(offsetof(GameTracker, currentPlayerObjectID) == 0x434);
++static_assert(offsetof(GameTracker, altPlayerObjectID) == 0x438);
++static_assert(offsetof(Object, uniqueID) == 0x8);
++static_assert(offsetof(ObjectTracker, object) == 0x8);
++static_assert(offsetof(ObjectTracker, objectStatus) == 0xE);
++#endif
++
++static Coop* s_coop = nullptr;
++
++static constexpr const char* Build = "coop build 9";
++
++// Two Laras side by side, in the units of the game
++static constexpr float PlayerRadius = 110.f;
++static constexpr float PlayerHeight = 350.f;
++
++static constexpr uint32_t HostGoneTime = 20000;
++
++// Attacks of a creature are shown at most this often
++static constexpr uint32_t AttackInterval = 600;
++
++static float Distance(const float* a, const float* b) noexcept
++{
++	auto x = a[0] - b[0], y = a[1] - b[1], z = a[2] - b[2];
++	return std::sqrt(x * x + y * y + z * z);
++}
++
++static bool IsAlive() noexcept
++{
++	auto player = Game::GetPlayerInstance();
++	auto data = *(char**)0x86C90C;
++
++	return player && player->extraData && data && *(float*)(data + 0x6C0) > 0.f;
++}
++
++static bool IsAliveAndControllable() noexcept
++{
++	return IsAlive() && Input::IsPlayerControlEnabled();
++}
++
++// Leaked on purpose, like the network: the game may still call the hooks while it closes
++Coop::Coop() :
++	m_enemies(*new Enemies(m_net, [this](const std::string& text) { Log("%s", text.c_str()); })),
++	m_items(*new Items(m_net, [this](const std::string& text) { Log("%s", text.c_str()); })),
++	m_world(*new World(m_net, m_enemies, m_items, [this](const std::string& text) { Log("%s", text.c_str()); },
++		[this](const char* text, uint32_t duration) { ShowMessage(text, duration); }))
++{
++}
++
++void Coop::OpenFiles() noexcept
++{
++	char path[MAX_PATH] = {};
++	GetModuleFileNameA(nullptr, path, MAX_PATH);
++
++	m_folder = path;
++	m_folder = m_folder.substr(0, m_folder.find_last_of("\\/") + 1);
++	m_log = fopen((m_folder + "TRAE-Coop.log").c_str(), "w");
++
++	auto options = m_folder + "TRAE-Coop.ini";
++	GetPrivateProfileStringA("Coop", "Name", "Player", m_name, sizeof(m_name), options.c_str());
++	GetPrivateProfileStringA("Coop", "Address", "", m_address, sizeof(m_address), options.c_str());
++	m_port = GetPrivateProfileIntA("Coop", "Port", Net::DefaultPort, options.c_str());
++	m_character = GetPrivateProfileIntA("Coop", "Character", -1, options.c_str());
++	m_character = m_character < 0 || m_character >= Characters::Count ? -1 : m_character;
++	m_syncEnemies = GetPrivateProfileIntA("Coop", "SyncEnemies", 1, options.c_str()) != 0;
++	m_syncWorld = GetPrivateProfileIntA("Coop", "SyncWorld", 1, options.c_str()) != 0;
++	m_syncItems = m_syncWorld && GetPrivateProfileIntA("Coop", "SyncItems", 1, options.c_str()) != 0;
++	m_settings.tether = GetPrivateProfileIntA("Coop", "Tether", 1, options.c_str()) != 0;
++	m_settings.tetherDistance = (float)GetPrivateProfileIntA("Coop", "TetherDistance", 6000, options.c_str());
++}
++
++void Coop::SaveOptions() noexcept
++{
++	auto options = m_folder + "TRAE-Coop.ini";
++	WritePrivateProfileStringA("Coop", "Name", m_name, options.c_str());
++	WritePrivateProfileStringA("Coop", "Address", m_address, options.c_str());
++	WritePrivateProfileStringA("Coop", "Port", std::to_string(m_port).c_str(), options.c_str());
++	WritePrivateProfileStringA("Coop", "Character", std::to_string(m_character).c_str(), options.c_str());
++	WritePrivateProfileStringA("Coop", "Tether", m_settings.tether ? "1" : "0", options.c_str());
++	WritePrivateProfileStringA("Coop", "TetherDistance", std::to_string((int)m_settings.tetherDistance).c_str(), options.c_str());
++}
++
++void Coop::Log(const char* fmt, ...) noexcept
++{
++	if (!m_log)
++	{
++		return;
++	}
++
++	fprintf(m_log, "%u ", Net::Now());
++
++	va_list args;
++	va_start(args, fmt);
++	vfprintf(m_log, fmt, args);
++	va_end(args);
++
++	// Flush right away, the last line has to survive a crash
++	fputc('\n', m_log);
++	fflush(m_log);
++}
++
++void Coop::ShowMessage(const char* message, uint32_t duration) noexcept
++{
++	m_message = message;
++	m_messageUntil = Net::Now() + duration;
++}
++
++void Coop::OnPostInitialize()
++{
++	OpenFiles();
++	Puppet::Install();
++	s_coop = this;
++	Characters::Install([] { s_coop->OnSwitchingPlayer(); });
++	Puppet::OnPlace([] { s_coop->OnPlacing(); });
++	if (m_syncEnemies) m_enemies.Install();
++	if (m_syncWorld) m_world.Install();
++	if (m_syncItems) m_items.Install();
++	Log("%s loaded, enemies %d world %d items %d", Build, m_syncEnemies, m_syncWorld, m_syncItems);
++}
++
++// Sends our own state. While paused the last one is repeated, so others see us standing still.
++void Coop::Publish(bool playing) noexcept
++{
++	PlayerState state;
++
++	if (playing)
++	{
++		if (!Puppet::Capture(state))
++		{
++			m_hasState = false;
++			return;
++		}
++
++		// Idle and running animations, so never in the air or on a ledge
++		if (state.anim == 0 || state.anim == 30 || state.anim == 305)
++		{
++			for (int i = 0; i < 3; i++) m_safePosition[i] = state.position[i];
++		}
++
++		for (int i = 0; i < 3; i++) state.safePosition[i] = m_safePosition[i];
++		state.cine = m_cinePlaying;
++		state.attack = m_attack;
++
++		// For the others we are the creature. Not while dead, that is for Lara to act.
++		if (m_disguisedAs >= 0)
++		{
++			state.character = (uint8_t)m_disguisedAs;
++		}
++		else if (m_cinePlaying && Characters::IsCreature(m_character))
++		{
++			// Back to that right after
++			state.character = (uint8_t)m_character;
++		}
++	}
++	else
++	{
++		if (!m_hasState || !Game::GetPlayerInstance())
++		{
++			m_hasState = false;
++			return;
++		}
++
++		state = m_lastState;
++		state.paused = 1;
++	}
++
++	state.time = Net::Now();
++	m_lastState = state;
++	m_hasState = true;
++	m_net.SetLocalState(state);
++}
++
++// Fake players for testing alone. They join over the real network code and replay our movement.
++void Coop::UpdateBots(bool playing) noexcept
++{
++	auto active = false;
++
++	for (auto bot : m_bots)
++	{
++		NetEvent event;
++		EnemyUpdate update;
++		while (bot && bot->PollEvent(event));
++		while (bot && bot->PollEnemies(update));
++		active |= bot != nullptr;
++	}
++
++	if (!active)
++	{
++		m_history.clear();
++		return;
++	}
++
++	if (!playing || !m_hasState)
++	{
++		return;
++	}
++
++	auto now = Net::Now();
++	m_history.push_back(m_lastState);
++
++	while (now - m_history.front().time > (MaxBots + 1) * 1000)
++	{
++		m_history.pop_front();
++	}
++
++	for (int i = 0; i < MaxBots; i++)
++	{
++		if (!m_bots[i])
++		{
++			continue;
++		}
++
++		for (auto state = m_history.rbegin(); state != m_history.rend(); ++state)
++		{
++			if (now - state->time >= (uint32_t)(i + 1) * 1000)
++			{
++				auto copy = *state;
++				copy.time = now;
++				copy.position[0] += (i + 1) * 100.f;
++
++				// Everybody a different character, to see whether those work
++				copy.character = (uint8_t)((copy.character + (i + 1) * 3) % Characters::Count);
++				m_bots[i]->SetLocalState(copy);
++				break;
++			}
++		}
++	}
++}
++
++void Coop::StopBots() noexcept
++{
++	for (auto& bot : m_bots)
++	{
++		delete bot;
++		bot = nullptr;
++	}
++}
++
++void Coop::RemovePuppet(int id, const char* reason) noexcept
++{
++	auto& remote = m_remotes[id];
++
++	if (!remote.spawned)
++	{
++		return;
++	}
++
++	if (remote.puppet.IsAlive())
++	{
++		remote.puppet.Remove();
++	}
++
++	remote.spawned = false;
++	Log("player %d puppet removed: %s", id, reason);
++}
++
++void Coop::UpdateRemote(int id) noexcept
++{
++	auto& remote = m_remotes[id];
++	auto now = Net::Now();
++	char name[Net::NameLength];
++	uint32_t session;
++	PlayerState state;
++
++	if (id == m_net.GetLocalId() || !m_net.GetPlayer(id, name, &session))
++	{
++		RemovePuppet(id, "left");
++		remote.session = 0;
++		return;
++	}
++
++	if (session != remote.session)
++	{
++		RemovePuppet(id, "replaced");
++		remote.session = session;
++		remote.lastTime = 0;
++		Log("player %d is %s", id, name);
++		m_world.PlayerJoined(id);
++	}
++
++	if (!m_net.GetSmoothed(id, Delay, state))
++	{
++		return;
++	}
++
++	if (state.time != remote.lastTime)
++	{
++		remote.lastTime = state.time;
++		remote.lastChange = now;
++	}
++
++	// Stops when a player is in a menu or loading
++	if (now - remote.lastChange > 3000)
++	{
++		RemovePuppet(id, "not in a level");
++		return;
++	}
++
++	if (!Puppet::IsUnitLoaded(state.unit))
++	{
++		RemovePuppet(id, "in another area");
++		return;
++	}
++
++	if (remote.spawned && remote.character != state.character)
++	{
++		RemovePuppet(id, "another character");
++		remote.retry = now;
++	}
++
++	if (!remote.puppet.IsAlive())
++	{
++		if (remote.spawned)
++		{
++			remote.spawned = false;
++			remote.retry = now + 1000;
++			Log("player %d puppet gone", id);
++		}
++
++		if ((int32_t)(now - remote.retry) < 0)
++		{
++			return;
++		}
++
++		auto object = Characters::Load(state.character);
++		auto loaded = object != nullptr;
++
++		if (!object)
++		{
++			if (!remote.loadingSince)
++			{
++				remote.loadingSince = now;
++				Log("player %d loading character %s", id, Characters::GetLabel(state.character));
++			}
++
++			// Better the wrong clothes than nobody
++			if (now - remote.loadingSince < 10000)
++			{
++				return;
++			}
++
++			Log("player %d character doesn't load, using ours", id);
++			object = Game::GetPlayerInstance()->object;
++		}
++
++		remote.loadingSince = 0;
++		remote.character = state.character;
++
++		Log("player %d spawning in unit %d as %s", id, state.unit, Characters::GetLabel(state.character));
++		remote.retry = now + 1000;
++		remote.spawned = SpawnAs(remote.puppet, state, object, loaded ? state.character : 0);
++		Log("player %d %s", id, remote.spawned ? "spawned" : "failed to spawn");
++
++		if (!remote.spawned)
++		{
++			return;
++		}
++	}
++
++	// Cutscenes have their own Lara
++	if (m_cinePlaying)
++	{
++		state.drawGroups = state.drawGroupsParent = ~0u;
++	}
++
++	remote.puppet.Apply(state);
++}
++
++bool Coop::SpawnAs(Puppet& puppet, const PlayerState& state, Object* object, int character) noexcept
++{
++	return Characters::IsCreature(character) ? puppet.SpawnCreature(state, object, character - Characters::PlayerCount) : puppet.Spawn(state, object);
++}
++
++void Coop::RemoveDisguise(const char* reason) noexcept
++{
++	if (m_disguisedAs < 0)
++	{
++		return;
++	}
++
++	if (m_disguise.IsAlive())
++	{
++		m_disguise.Remove();
++	}
++
++	Puppet::HidePlayer(false);
++	m_disguisedAs = -1;
++	Log("disguise removed: %s", reason);
++}
++
++// Shows the chosen creature where we are, and hides our player
++void Coop::UpdateDisguise(bool playing) noexcept
++{
++	if (!playing || !m_hasState)
++	{
++		// Paused, everything stays as it is. Without a player the game has removed it all.
++		if (!m_hasState && m_disguisedAs >= 0)
++		{
++			m_disguisedAs = -1;
++			Puppet::HidePlayer(false);
++			Log("disguise gone with the player");
++		}
++
++		return;
++	}
++
++	auto now = Net::Now();
++
++	if (!Characters::IsCreature(m_character))
++	{
++		RemoveDisguise("not a creature");
++		return;
++	}
++
++	if (m_cinePlaying || !IsAlive())
++	{
++		RemoveDisguise(m_cinePlaying ? "cutscene" : "dead");
++		return;
++	}
++
++	if (m_disguisedAs >= 0 && (m_disguisedAs != m_character || !m_disguise.IsAlive()))
++	{
++		RemoveDisguise(m_disguisedAs != m_character ? "another character" : "gone");
++		m_disguiseRetry = now;
++	}
++
++	auto state = m_lastState;
++
++	if (m_disguisedAs < 0)
++	{
++		if ((int32_t)(now - m_disguiseRetry) < 0 || Game::GetGameTracker()->levelDone != 0)
++		{
++			return;
++		}
++
++		auto object = Characters::Load(m_character);
++
++		if (!object)
++		{
++			if (!m_disguiseLoading)
++			{
++				m_disguiseLoading = now;
++				Log("loading %s, object %d", Characters::GetLabel(m_character), Characters::GetObjectId(m_character));
++			}
++			else if (now - m_disguiseLoading > 15000)
++			{
++				Log("%s doesn't load", Characters::GetLabel(m_character));
++				ShowMessage("Can't play as this character here.", 4000);
++				m_disguiseLoading = 0;
++				m_character = -1;
++			}
++
++			return;
++		}
++
++		m_disguiseLoading = 0;
++		m_disguiseRetry = now + 2000;
++
++		if (!SpawnAs(m_disguise, state, object, m_character))
++		{
++			Log("disguise as %s failed", Characters::GetLabel(m_character));
++			return;
++		}
++
++		m_disguisedAs = m_character;
++		Log("disguised as %s", Characters::GetLabel(m_character));
++	}
++
++	// The player's own parts don't matter, only whether there is anything to see
++	state.drawGroups = 0;
++	m_disguise.Apply(state);
++	Puppet::HidePlayer(true);
++}
++
++// Creatures show an attack when the player shoots. The guns still do the work.
++void Coop::UpdateAttack() noexcept
++{
++	auto now = Net::Now();
++
++	if (m_disguisedAs < 0 || !IsAliveAndControllable() || now - m_attackTime < AttackInterval || GetForegroundWindow() != m_hWnd)
++	{
++		return;
++	}
++
++	if ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) || Input::IsInputActionPressed(INPUTACTION_R1))
++	{
++		m_attack++;
++		m_attackTime = now;
++	}
++}
++
++// The game has moved everybody and is about to work out the models for this frame.
++// Creatures are moved by their own animations, and ours has to be where the player is now.
++void Coop::OnPlacing() noexcept
++{
++	if (m_disguisedAs >= 0 && m_disguise.IsAlive())
++	{
++		if (auto player = Game::GetPlayerInstance())
++		{
++			m_disguise.Reposition(&player->position.x, player->rotation.z);
++		}
++	}
++
++	for (auto& remote : m_remotes)
++	{
++		if (remote.spawned && remote.puppet.IsAlive())
++		{
++			remote.puppet.Reposition();
++		}
++	}
++}
++
++bool Coop::TeleportTo(const PlayerState& other) noexcept
++{
++	if (!Puppet::IsUnitLoaded(other.unit) || !IsAliveAndControllable())
++	{
++		return false;
++	}
++
++	// The spot where the other last stood is safer than mid jump, unless that is long gone
++	auto target = Distance(other.safePosition, other.position) < 3000.f ? other.safePosition : other.position;
++	auto player = Game::GetPlayerInstance();
++
++	Log("teleport to %.1f %.1f %.1f", target[0], target[1], target[2]);
++
++	player->position.x = target[0];
++	player->position.y = target[1];
++	player->position.z = target[2];
++	m_tether.Reset();
++	m_hasLastPosition = false;
++
++	return true;
++}
++
++// The game is about to free the player's object, puppets may be using that as well.
++// They are really gone before that happens, and come back by themselves.
++void Coop::OnSwitchingPlayer() noexcept
++{
++	RemoveDisguise("player changes character");
++
++	for (int id = 0; id < Net::MaxPlayers; id++)
++	{
++		RemovePuppet(id, "player changes character");
++	}
++}
++
++void Coop::ChooseCharacter(int character) noexcept
++{
++	m_character = character;
++	m_characterTries = 0;
++	m_characterRetry = Net::Now();
++	m_disguiseRetry = Net::Now();
++	m_disguiseLoading = 0;
++	SaveOptions();
++}
++
++// Becomes the chosen character, also after the game picked another one for a new level.
++// Returns true when the player was replaced, nothing known about it is right any more then.
++bool Coop::UpdateCharacter() noexcept
++{
++	auto now = Net::Now();
++	auto current = Characters::FromObject(Game::GetPlayerInstance()->object);
++
++	// The player stays who it is
++	if (Characters::IsCreature(m_character))
++	{
++		m_world.SetPlayerObject(0);
++		return false;
++	}
++
++	m_world.SetPlayerObject(m_character >= 0 && Characters::CanPlay(m_character) ? Characters::GetObjectId(m_character) : 0);
++
++	if (m_character < 0 || current < 0 || current == m_character)
++	{
++		m_characterTries = 0;
++		return false;
++	}
++
++	if ((int32_t)(now - m_characterRetry) < 0 || m_cinePlaying || m_world.IsMoving() || !IsAliveAndControllable() || Game::GetGameTracker()->levelDone != 0)
++	{
++		return false;
++	}
++
++	// Not while hanging, swimming or fighting. Idle and running animations.
++	auto anim = m_lastState.anim;
++
++	if (anim != 0 && anim != 30 && anim != 305)
++	{
++		ShowMessage("Stand still on the ground to change character.", 500);
++		return false;
++	}
++
++	if (!Characters::CanPlay(m_character) || m_characterTries >= 3)
++	{
++		Log("can't change to %s", Characters::GetLabel(m_character));
++		ShowMessage("Can't play as this character here.", 4000);
++		m_character = -1;
++		return false;
++	}
++
++	m_characterTries++;
++	m_characterRetry = now + 5000;
++
++	Log("changing from %s to %s", Characters::GetLabel(current), Characters::GetLabel(m_character));
++	m_world.SetSwitching(true);
++	auto done = Characters::Switch(m_character);
++	m_world.SetSwitching(false);
++	Log("changing character %s, took %u ms", done ? "worked" : "failed", Net::Now() - now);
++
++	m_hasLastPosition = false;
++	m_tether.Reset();
++
++	return true;
++}
++
++// Other players are solid
++void Coop::UpdateCollision() noexcept
++{
++	auto player = Game::GetPlayerInstance();
++
++	if (!player || !IsAliveAndControllable() || m_cinePlaying)
++	{
++		m_hasLastPosition = false;
++		return;
++	}
++
++	float position[3] = { player->position.x, player->position.y, player->position.z };
++
++	if (m_hasLastPosition && Distance(position, m_lastPosition) < 300.f)
++	{
++		auto blocked = false;
++
++		for (auto& remote : m_remotes)
++		{
++			if (remote.spawned && remote.puppet.GetInstance())
++			{
++				blocked |= Blocker::Block(m_lastPosition, position, &remote.puppet.GetInstance()->position.x, PlayerRadius, PlayerHeight);
++			}
++		}
++
++		if (blocked)
++		{
++			player->position.x = position[0];
++			player->position.y = position[1];
++		}
++	}
++
++	for (int i = 0; i < 3; i++) m_lastPosition[i] = position[i];
++	m_hasLastPosition = true;
++}
++
++void Coop::UpdateTether() noexcept
++{
++	PlayerState host;
++	auto settings = m_net.GetSettings();
++
++	if (m_net.GetStatus() != Net::Status::Joined || !settings.tether || m_goToHost || m_cinePlaying || m_world.IsMoving() || !m_hasState || !m_net.GetLatest(0, host))
++	{
++		m_tether.Reset();
++		return;
++	}
++
++	if (host.paused || host.cine || Net::Now() - m_remotes[0].lastChange > 3000)
++	{
++		m_tether.Reset();
++		return;
++	}
++
++	if (!Puppet::IsUnitLoaded(host.unit))
++	{
++		m_tether.Reset();
++
++		auto gone = Net::Now() - m_hostGoneSince;
++
++		// Once for every checkpoint, the host can be far ahead of it
++		if (m_movedFor == m_world.GetReceived() || !IsAliveAndControllable())
++		{
++			ShowMessage("Host is in another area. Press F7 to go to the host's checkpoint.", 500);
++		}
++		else if (gone < HostGoneTime)
++		{
++			auto text = "Host is in another area. Moving you to the host's checkpoint in " + std::to_string((HostGoneTime - gone + 999) / 1000);
++			ShowMessage(text.c_str(), 500);
++		}
++		else
++		{
++			m_movedFor = m_world.GetReceived();
++			StartGoToHost();
++		}
++
++		return;
++	}
++
++	m_hostGoneSince = Net::Now();
++
++	if (!IsAliveAndControllable())
++	{
++		m_tether.Reset();
++		return;
++	}
++
++	auto now = Net::Now();
++
++	switch (m_tether.Update(Distance(m_lastState.position, host.position), settings.tetherDistance, now))
++	{
++	case Tether::Action::Warn:
++		ShowMessage("You are far from the host.", 500);
++		break;
++	case Tether::Action::Countdown:
++	{
++		char text[64];
++		snprintf(text, sizeof(text), "Too far from the host! Pulling you back in %d", m_tether.SecondsLeft(now));
++		ShowMessage(text, 500);
++		break;
++	}
++	case Tether::Action::Pull:
++		TeleportTo(host);
++		break;
++	default:
++		break;
++	}
++}
++
++void Coop::StartGoToHost() noexcept
++{
++	m_goToHost = true;
++	m_loadRequested = false;
++	m_goToHostUntil = Net::Now() + 60000;
++}
++
++void Coop::UpdateGoToHost() noexcept
++{
++	if (!m_goToHost)
++	{
++		return;
++	}
++
++	PlayerState host;
++
++	if (m_net.GetStatus() != Net::Status::Joined || (int32_t)(Net::Now() - m_goToHostUntil) > 0 || !m_net.GetLatest(0, host))
++	{
++		m_goToHost = false;
++		ShowMessage("Could not go to the host.", 3000);
++		return;
++	}
++
++	if (Puppet::IsUnitLoaded(host.unit))
++	{
++		if (TeleportTo(host))
++		{
++			m_goToHost = false;
++		}
++
++		return;
++	}
++
++	if (!m_loadRequested)
++	{
++		Log("asking for the host's checkpoint");
++		m_loadRequested = true;
++		m_movedBefore = m_world.GetMoved();
++		m_world.RequestCheckpoint();
++		return;
++	}
++
++	// Loaded, but the host has moved on since the checkpoint
++	if (m_world.GetMoved() != m_movedBefore && !m_world.IsMoving() && IsAliveAndControllable())
++	{
++		m_goToHost = false;
++		ShowMessage("You are at the host's checkpoint. The host is further on.", 5000);
++	}
++}
++
++void Coop::OnLoop()
++{
++	auto playing = Game::GetGameTracker()->gameMode == 0;
++
++	m_cinePlaying = playing && Game::GetPlayerInstance() && World::IsCinePlaying();
++	Publish(playing);
++	UpdateBots(playing);
++
++	for (auto event = Puppet::PollBlockedEvent(); event >= 0; event = Puppet::PollBlockedEvent())
++	{
++		// Some come with every step, once is enough
++		if (!m_blockedLogged[event])
++		{
++			m_blockedLogged[event] = true;
++			Log("kept %s event %d of another player away from this game", event & 0x80 ? "sound" : "effect", event & 0x7F);
++		}
++	}
++
++	if (m_resetSound)
++	{
++		m_resetSound = false;
++		Puppet::ResetSound();
++		Log("sound restored");
++	}
++
++	auto status = m_net.GetStatus();
++
++	if (status != m_lastStatus)
++	{
++		m_lastStatus = status;
++		Log("network status %d %s", (int)status, m_net.GetError().c_str());
++
++		if (status == Net::Status::Failed)
++		{
++			ShowMessage(m_net.GetError().c_str(), 6000);
++		}
++		else if (status == Net::Status::Joined)
++		{
++			ShowMessage("Joined. Taking you to the host's checkpoint.", 6000);
++		}
++
++		m_world.Reset();
++		m_enemies.Release();
++		m_items.StatusChanged();
++		m_goToHost = false;
++		m_movedFor = -1;
++		m_hostGoneSince = Net::Now();
++	}
++
++	auto online = status == Net::Status::Hosting || status == Net::Status::Joined;
++
++	if (online)
++	{
++		m_world.ReadEvents();
++	}
++
++	if (status == Net::Status::Joined && !m_hasState)
++	{
++		ShowMessage("Joined. Start or load any game, you will be taken to the host's checkpoint.", 500);
++	}
++
++	// The world stands still while paused, and needs a player before anything can be added
++	if (!playing || !m_hasState)
++	{
++		UpdateDisguise(false);
++		return;
++	}
++
++	if (UpdateCharacter())
++	{
++		return;
++	}
++
++	Creatures::Update();
++	UpdateDisguise(playing);
++	UpdateAttack();
++
++	for (int id = 0; id < Net::MaxPlayers; id++)
++	{
++		UpdateRemote(id);
++	}
++
++	// Also alone, somebody who joins later has to know what happened. Not while we are still in another place than the host.
++	if (!m_world.IsMoving()) m_items.Update(IsAliveAndControllable() && !m_cinePlaying);
++
++	if (!online)
++	{
++		m_hasLastPosition = false;
++		return;
++	}
++
++	UpdateCollision();
++	if (m_syncEnemies) m_enemies.Update(IsAliveAndControllable() && !m_cinePlaying);
++	if (m_syncWorld) m_world.Update();
++
++	// A cutscene somebody else started is over, stay together
++	int id;
++	PlayerState other;
++
++	if (m_world.TakeFollow(id) && m_net.GetLatest(id, other) && Distance(other.position, m_lastState.position) > 1500.f)
++	{
++		TeleportTo(other);
++	}
++
++	UpdateGoToHost();
++	UpdateTether();
++}
++
++void Coop::OnMenu()
++{
++	if (ImGui::BeginMenu("Coop"))
++	{
++		ImGui::MenuItem("Coop window", nullptr, &m_window);
++		ImGui::MenuItem("Debug text", "F6", &m_debug);
++		ImGui::EndMenu();
++	}
++}
++
++void Coop::OnDraw()
++{
++	if (m_window)
++	{
++		DrawWindow();
++	}
++}
++
++void Coop::DrawCharacters() noexcept
++{
++	if (!m_hasState)
++	{
++		ImGui::Text("Character: %s", m_character < 0 ? "chosen by the game" : Characters::GetLabel(m_character));
++		return;
++	}
++
++	if (ImGui::BeginCombo("Character", Characters::GetLabel(m_character < 0 ? m_lastState.character : m_character)))
++	{
++		if (ImGui::Selectable("Let the game choose", m_character < 0))
++		{
++			ChooseCharacter(-1);
++		}
++
++		for (int i = 0; i < Characters::Count; i++)
++		{
++			if (i == 0 || i == Characters::PlayerCount)
++			{
++				ImGui::Separator();
++				ImGui::TextDisabled("%s", i == 0 ? "People" : "Animals and enemies");
++			}
++
++			if (Characters::CanPlay(i) && ImGui::Selectable(Characters::GetLabel(i), i == m_character))
++			{
++				ChooseCharacter(i);
++			}
++		}
++
++		ImGui::EndCombo();
++	}
++}
++
++void Coop::DrawWindow() noexcept
++{
++	ImGui::SetNextWindowSize(ImVec2(380.f, 0.f), ImGuiCond_FirstUseEver);
++	ImGui::SetNextWindowPos(ImVec2(60.f, 80.f), ImGuiCond_FirstUseEver);
++
++	if (!ImGui::Begin("Coop", &m_window))
++	{
++		ImGui::End();
++		return;
++	}
++
++	auto status = m_net.GetStatus();
++	auto online = status == Net::Status::Hosting || status == Net::Status::Joined || status == Net::Status::Joining;
++
++	if (!online)
++	{
++		ImGui::InputText("Your name", m_name, sizeof(m_name));
++		ImGui::InputInt("Port", &m_port, 0);
++		m_port = m_port < 1 ? 1 : m_port > 65535 ? 65535 : m_port;
++
++		ImGui::Separator();
++
++		if (ImGui::Button("Host game"))
++		{
++			SaveOptions();
++			m_net.Host((uint16_t)m_port, m_name, m_settings);
++		}
++
++		ImGui::Separator();
++		ImGui::InputText("Host address", m_address, sizeof(m_address));
++
++		if (ImGui::Button("Join game") && m_address[0])
++		{
++			SaveOptions();
++			m_net.Join(m_address, (uint16_t)m_port, m_name);
++		}
++
++		if (status == Net::Status::Failed)
++		{
++			ImGui::TextUnformatted(m_net.GetError().c_str());
++		}
++	}
++	else
++	{
++		ImGui::TextUnformatted(status == Net::Status::Hosting ? "Hosting" : status == Net::Status::Joined ? "Joined" : "Joining...");
++
++		if (status == Net::Status::Hosting)
++		{
++			ImGui::Text("Others need UDP port %d", m_port);
++		}
++
++		for (int id = 0; id < Net::MaxPlayers; id++)
++		{
++			char name[Net::NameLength];
++			uint32_t session;
++
++			if (id == m_net.GetLocalId())
++			{
++				ImGui::Text("%d  %s (you)", id + 1, m_name);
++			}
++			else if (m_net.GetPlayer(id, name, &session))
++			{
++				PlayerState state;
++				auto character = m_net.GetLatest(id, state) ? Characters::GetLabel(state.character) : "";
++				ImGui::Text("%d  %s  %s%s", id + 1, name, character, m_remotes[id].spawned ? "" : " (not in your area)");
++			}
++		}
++
++		if (status == Net::Status::Joined && ImGui::Button("Go to host (F7)"))
++		{
++			StartGoToHost();
++		}
++
++		if (ImGui::Button("Leave"))
++		{
++			StopBots();
++			m_net.Leave();
++		}
++	}
++
++	ImGui::Separator();
++
++	if (status != Net::Status::Joined && status != Net::Status::Joining)
++	{
++		auto tether = m_settings.tether != 0;
++		auto changed = ImGui::Checkbox("Tether players to host", &tether);
++		changed |= ImGui::SliderFloat("Tether distance", &m_settings.tetherDistance, 1000.f, 30000.f, "%.0f");
++		m_settings.tether = tether;
++
++		if (changed)
++		{
++			m_net.SetSettings(m_settings);
++			SaveOptions();
++		}
++	}
++	else
++	{
++		auto settings = m_net.GetSettings();
++		ImGui::Text("Tether: %s, distance %.0f", settings.tether ? "on" : "off", settings.tetherDistance);
++	}
++
++	ImGui::Separator();
++	DrawCharacters();
++
++	if (ImGui::Button("Restore sound"))
++	{
++		m_resetSound = true;
++	}
++
++	if (status == Net::Status::Hosting && ImGui::Button("Add test player"))
++	{
++		for (int i = 0; i < MaxBots; i++)
++		{
++			if (!m_bots[i])
++			{
++				m_bots[i] = new Net();
++				m_bots[i]->Join("127.0.0.1", (uint16_t)m_port, ("Test " + std::to_string(i + 1)).c_str());
++				break;
++			}
++		}
++	}
++
++	ImGui::End();
++}
++
++void Coop::OnInput(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
++{
++	m_hWnd = hWnd;
++
++	if (msg == WM_KEYUP && wParam == VK_F6)
++	{
++		m_debug = !m_debug;
++	}
++
++	// Tell the others right away when the game closes
++	if (msg == WM_DESTROY)
++	{
++		StopBots();
++		m_net.Leave();
++	}
++
++	if (msg == WM_KEYUP && wParam == VK_F7 && m_net.GetStatus() == Net::Status::Joined)
++	{
++		StartGoToHost();
++	}
++}
++
++void Coop::DrawNames() noexcept
++{
++	auto font = Font::GetMainFont();
++
++	for (int id = 0; id < Net::MaxPlayers; id++)
++	{
++		auto& remote = m_remotes[id];
++		char name[Net::NameLength];
++		uint32_t session;
++
++		if (!remote.spawned || !m_net.GetPlayer(id, name, &session) || !remote.puppet.IsAlive())
++		{
++			continue;
++		}
++
++		cdc::Vector3 world = remote.puppet.GetInstance()->position;
++		cdc::Vector3 screen;
++		world.z += 450.f;
++		TRANS_RotTransPersVectorf(&world, &screen);
++
++		// In front of the camera
++		if (screen.z > 16.f)
++		{
++			font->SetCursor(screen.x - font->GetTextWidth(name) / 2.f, screen.y);
++			font->Print("%s", name);
++		}
++	}
++}
++
++void Coop::OnFrame()
++{
++	auto tracker = Game::GetGameTracker();
++	auto player = tracker->playerInstance;
++	auto font = Font::GetMainFont();
++	auto now = Net::Now();
++
++	if ((int32_t)(m_messageUntil - now) > 0)
++	{
++		font->SetCursor(10.f, 60.f);
++		font->Print("%s", m_message.c_str());
++	}
++
++	if (!player || !player->object || !player->animComponent || !player->animComponent->mAnimProcessor)
++	{
++		return;
++	}
++
++	if (tracker->gameMode == 0 && !m_cinePlaying)
++	{
++		DrawNames();
++	}
++
++	auto anim = G2EmulationInstanceQueryAnimation(player, 0);
++	auto& p = player->position;
++
++	if (m_debug)
++	{
++		font->SetCursor(10.f, 30.f);
++		font->Print("pos %.1f %.1f %.1f  rot %.2f  anim %d  area %s", p.x, p.y, p.z, player->rotation.z, anim, m_lastState.area);
++		font->SetCursor(10.f, 45.f);
++		font->Print("enemies run here %d, by others %d", m_enemies.GetOwned(), m_enemies.GetRemote());
++	}
++
++	if (now - m_lastSample >= 1000)
++	{
++		m_lastSample = now;
++
++		Log("me unit %d %s mode %d pos %.1f %.1f %.1f rot %.2f anim %d cine %d enemies %d/%d", tracker->StreamUnitID, m_lastState.area,
++			tracker->gameMode, p.x, p.y, p.z, player->rotation.z, anim, m_cinePlaying, m_enemies.GetOwned(), m_enemies.GetRemote());
++
++		for (int id = 0; id < Net::MaxPlayers; id++)
++		{
++			PlayerState state;
++
++			if (id != m_net.GetLocalId() && m_net.GetLatest(id, state))
++			{
++				Log("player %d unit %d %s pos %.1f %.1f %.1f anim %d paused %d puppet %d", id, state.unit, state.area,
++					state.position[0], state.position[1], state.position[2], state.anim, state.paused, m_remotes[id].spawned);
++			}
++		}
++	}
++}
+diff --git a/src/modules/Coop.h b/src/modules/Coop.h
+new file mode 100644
+index 0000000..2288b24
+--- /dev/null
++++ b/src/modules/Coop.h
+@@ -0,0 +1,127 @@
++#pragma once
++
++#include <Windows.h>
++#include <cstdio>
++#include <deque>
++
++#include "Module.h"
++#include "coop/Characters.h"
++#include "coop/Net.h"
++#include "coop/Puppet.h"
++#include "coop/Tether.h"
++#include "coop/World.h"
++
++// Online coop. The window is in the F8 menu, F7 goes to the host, F6 toggles debug text.
++class Coop : public Module
++{
++private:
++	static constexpr int MaxBots = Net::MaxPlayers - 1;
++
++	// How far remote players are shown behind their latest packet, hides uneven arrival
++	static constexpr uint32_t Delay = 120;
++
++	struct Remote
++	{
++		Puppet puppet;
++		bool spawned = false;
++		uint32_t session = 0;
++		uint32_t retry = 0;
++		uint32_t lastTime = 0;
++		uint32_t lastChange = 0;
++		int character = 0;			// What the puppet looks like
++		uint32_t loadingSince = 0;	// Waiting for the character's files
++	};
++
++	bool m_window = true;
++	bool m_resetSound = false;		// Asked for in the window, done by the game loop
++	bool m_blockedLogged[256] = {};
++	bool m_debug = false;
++	FILE* m_log = nullptr;
++	std::string m_folder;
++	DWORD m_lastSample = 0;
++	Net::Status m_lastStatus = Net::Status::Offline;
++
++	// Never freed. On exit Windows has already killed the network thread, waiting for it would hang the game
++	Net& m_net = *new Net();
++	Net* m_bots[MaxBots] = {};
++	Enemies& m_enemies;
++	Items& m_items;
++	World& m_world;
++
++	Remote m_remotes[Net::MaxPlayers];
++	std::deque<PlayerState> m_history;
++	PlayerState m_lastState = {};
++	bool m_hasState = false;
++	float m_safePosition[3] = {};
++
++	Tether m_tether;
++	std::string m_message;
++	uint32_t m_messageUntil = 0;
++	bool m_goToHost = false;
++	uint32_t m_goToHostUntil = 0;
++	bool m_loadRequested = false;
++	int m_movedBefore = 0;
++	uint32_t m_hostGoneSince = 0;	// Host is in a part of the level which isn't loaded here
++	int m_movedFor = -1;			// Checkpoint we were moved to because of that
++	bool m_cinePlaying = false;
++	int m_character = -1;			// Chosen in the window, -1 leaves it to the game
++	int m_characterTries = 0;
++	Puppet m_disguise;				// The creature we are, in place of our hidden player
++	int m_disguisedAs = -1;
++	uint32_t m_disguiseRetry = 0;
++	uint32_t m_disguiseLoading = 0;	// Waiting for the creature's files
++	HWND m_hWnd = nullptr;
++	uint8_t m_attack = 0;
++	uint32_t m_attackTime = 0;
++	uint32_t m_characterRetry = 0;
++	float m_lastPosition[3] = {};
++	bool m_hasLastPosition = false;
++
++	// Window fields
++	char m_name[Net::NameLength] = "Player";
++	char m_address[128] = "";
++	int m_port = Net::DefaultPort;
++	SessionSettings m_settings;
++
++	// Only in the ini file, to find out which part causes trouble
++	bool m_syncEnemies = true;
++	bool m_syncWorld = true;
++	bool m_syncItems = true;
++
++	void OpenFiles() noexcept;
++	void SaveOptions() noexcept;
++	void Log(const char* fmt, ...) noexcept;
++	void ShowMessage(const char* message, uint32_t duration) noexcept;
++
++	void Publish(bool playing) noexcept;
++	void UpdateBots(bool playing) noexcept;
++	void StopBots() noexcept;
++	void UpdateRemote(int id) noexcept;
++	void RemovePuppet(int id, const char* reason) noexcept;
++	void UpdateTether() noexcept;
++	void UpdateGoToHost() noexcept;
++	void StartGoToHost() noexcept;
++	void UpdateCollision() noexcept;
++	bool UpdateCharacter() noexcept;
++	void UpdateDisguise(bool playing) noexcept;
++	void RemoveDisguise(const char* reason) noexcept;
++	void UpdateAttack() noexcept;
++	void OnPlacing() noexcept;
++	bool SpawnAs(Puppet& puppet, const PlayerState& state, Object* object, int character) noexcept;
++	void ChooseCharacter(int character) noexcept;
++	void OnSwitchingPlayer() noexcept;
++	void DrawCharacters() noexcept;
++	bool TeleportTo(const PlayerState& other) noexcept;
++	void DrawNames() noexcept;
++	void DrawWindow() noexcept;
++
++public:
++	Coop();
++
++	void OnPostInitialize() override;
++	void OnMenu() override;
++	void OnDraw() override;
++	void OnLoop() override;
++	void OnFrame() override;
++	void OnInput(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) override;
++};
+diff --git a/src/modules/MainMenu.h b/src/modules/MainMenu.h
+index 074bb73..8a908d9 100644
+--- a/src/modules/MainMenu.h
++++ b/src/modules/MainMenu.h
+@@ -15,9 +15,10 @@ private:
+ 	void SwitchUnit(char* name) const noexcept;
+ 	void SwitchPlayerCharacter(char* name = nullptr) noexcept;
+ 
+-	static bool CheckDataFile(char* name) noexcept;
+ 
+ public:
++	static bool CheckDataFile(char* name) noexcept;
++
+ 	bool IsNoDeathFade() const noexcept { return m_noDeathFade; }
+ 
+ 	void OnDraw();
+diff --git a/src/modules/patches/ErrorHandler.cpp b/src/modules/patches/ErrorHandler.cpp
+index 7323c9f..28f87d7 100644
+--- a/src/modules/patches/ErrorHandler.cpp
++++ b/src/modules/patches/ErrorHandler.cpp
+@@ -35,7 +35,15 @@ bool MainG2_ErrorHandler(const char* message)
+ 	config.pszExpandedInformation = content;
+ 
+ 	// Show the error dialog and exit the game after
+-	TaskDialogIndirect(&config, NULL, NULL, NULL);
++	// TaskDialogIndirect only exists in comctl32 v6, so resolve it at runtime
++	auto comctl = LoadLibraryA("comctl32.dll");
++	auto show = comctl ? (decltype(&TaskDialogIndirect))GetProcAddress(comctl, "TaskDialogIndirect") : nullptr;
++
++	if (!show || FAILED(show(&config, NULL, NULL, NULL)))
++	{
++		MessageBoxA(NULL, message, "Tomb Raider Error", MB_OK | MB_ICONERROR);
++	}
++
+ 	exit(1);
+ 
+ 	return true;
+diff --git a/src/util/Abi.h b/src/util/Abi.h
+new file mode 100644
+index 0000000..04d020e
+--- /dev/null
++++ b/src/util/Abi.h
+@@ -0,0 +1,10 @@
++#pragma once
++
++// The game was built with MSVC, where a virtual destructor takes one vtable slot.
++// GCC emits two, which shifts every virtual after it. Classes shared with the game
++// use a single placeholder slot instead when built with GCC.
++#ifdef __GNUC__
++#define CDC_VIRTUAL_DTOR(name) virtual void* DeletingDestructor(unsigned int) { return this; }
++#else
++#define CDC_VIRTUAL_DTOR(name) virtual ~name() { }
++#endif

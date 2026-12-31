@@ -1,0 +1,4 @@
+Base: TheIndra55/TRLAU-menu-hook 61dbd8c96304cf117bd7f1ae7c5d51816691a32f (GPL-3.0). Apply hook-coop.patch at root, vendor-patterns.patch in vendor/patterns.
+
+one.sh compiles one file with MinGW (paths assume ~/work/hook, ~/work/build; needs compat headers forwarding Windows.h, Commctrl.h to lowercase).
+Link: i686-w64-mingw32-g++-posix -shared -static -s -o TRAE-Menu-Hook.asi *.o -ld3d9 -lgdi32 -ldwmapi -limm32 -lole32 -luuid -lws2_32

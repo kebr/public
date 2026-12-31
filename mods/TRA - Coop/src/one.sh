@@ -1,0 +1,3 @@
+cd ~/work/hook; o=~/work/build/$(echo "$1"|tr / _).o
+case "$1" in *.c) C="i686-w64-mingw32-gcc-posix -include string.h";; *) C="i686-w64-mingw32-g++-posix -std=c++17 -fms-extensions -msse2 -D__int8=char -D__int16=short -fpermissive -w -fno-access-control -fno-operator-names -include algorithm -include cstring -D__int32=int -D__non_rtti_object=bad_typeid";; esac
+$C -O2 -mstackrealign -c "$1" -o "$o" -DTRAE -DNDEBUG -DIMGUI_IMPL_WIN32_DISABLE_GAMEPAD -I/root/work/build/compat -Isrc -Ivendor/minhook/include -Ivendor/patterns -Ivendor/jitasm -Ivendor/imgui -Ivendor/imgui/backends > "$o.log" 2>&1 || echo "FAIL $1"

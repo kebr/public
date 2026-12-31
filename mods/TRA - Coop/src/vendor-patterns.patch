@@ -1,0 +1,22 @@
+diff --git a/Hooking.Patterns.cpp b/Hooking.Patterns.cpp
+index 2c310d1..26eb4a6 100644
+--- a/Hooking.Patterns.cpp
++++ b/Hooking.Patterns.cpp
+@@ -228,7 +228,7 @@ void basic_pattern_impl::EnsureMatches(uint32_t maxCount)
+ 		}
+ 	}
+ 
+-	__try
++	try
+ 	{
+ 		for (uintptr_t i = executable.begin(), end = executable.end() - maskSize; i <= end;)
+ 		{
+@@ -250,7 +250,7 @@ void basic_pattern_impl::EnsureMatches(uint32_t maxCount)
+ 			else i += std::max(ptrdiff_t(1), j - Last[ptr[j]]);
+ 		}
+ 	}
+-	__except ((GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION) ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
++	catch (...)
+ 	{
+ 	}
+ 
